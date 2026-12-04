@@ -1678,22 +1678,43 @@ function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange, on
 
 // ─── Payment History Tab ──────────────────────────────────────────────────────
 
+// Who did what on a paid week (Jonathan, Dec 6 2026: "show in the payment history who uploaded their mileage and who
+// approved it"). Uploaded = who added the trips, approved = reviewed_by, paid = paid_by.
+type Who = { uploadedBy: string; approvedBy: string; paidBy: string };
+
+async function loadStaffNames(): Promise<Record<string, string>> {
+  const { data } = await supabase.from("profiles").select("id, first_name, last_name");
+  return Object.fromEntries((data ?? []).map((p: any) => [p.id, `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()]));
+}
+
+function whoDidIt(sub: any, trips: any[], names: Record<string, string>): Who {
+  const name = (id?: string | null) => (id ? names[id] || "Unknown" : "—");
+  const uploaders = [...new Set(trips.map((t) => t.created_by).filter(Boolean))].map(name);
+  return {
+    uploadedBy: uploaders.length ? uploaders.join(", ") : name(sub.created_by),
+    approvedBy: name(sub.reviewed_by),
+    paidBy: name(sub.paid_by),
+  };
+}
+
+const whoText = (w: Who) => `Uploaded by ${w.uploadedBy}  ·  Approved by ${w.approvedBy}  ·  Marked paid by ${w.paidBy}`;
+
 function PaymentHistoryTab() {
   const isNarrow = useMediaQuery("(max-width: 1024px)");
   const [periods, setPeriods] = useState<MileagePeriod[]>([]);
-  const [stats, setStats] = useState<Record<string, { miles: number; payout: number; employees: number; trips: number; paidOn?: string }>>({});
+  const [stats, setStats] = useState<Record<string, { miles: number; payout: number; employees: number; trips: number; paidOn?: string; people?: ({ id: string; name: string; payout: number } & Who)[] }>>({});
   const [loading, setLoading] = useState(true);
   const [previewTitle, setPreviewTitle] = useState("");
   const [range, setRange] = useState<"all" | "year" | "month" | "lastmonth" | "custom">("all");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
-  type ReportData = { period: MileagePeriod; groups: { sub: MileageSubmission; trips: MileageTrip[] }[]; paidLabel: string; totalMiles: number; totalAmt: number };
+  type ReportData = { period: MileagePeriod; groups: { sub: MileageSubmission; trips: MileageTrip[]; who: Who }[]; paidLabel: string; totalMiles: number; totalAmt: number };
   const [reportData, setReportData] = useState<ReportData | null>(null);
 
   const loadHistory = async (quiet = false) => {
     if (!quiet) setLoading(true);
     try {
-      const all = await mileagePeriodsAPI.getAll();
+      const [all, names] = await Promise.all([mileagePeriodsAPI.getAll(), loadStaffNames()]);
       const map: typeof stats = {};
       const withPaid: MileagePeriod[] = [];
       await Promise.all(all.map(async p => {
@@ -1704,13 +1725,16 @@ function PaymentHistoryTab() {
         const paidTimes = paid.map(s => s.paid_at).filter(Boolean).map(d => new Date(d as string).getTime());
         // Count reimbursed trips (approved, non-personal) across the period's paid submissions
         let tripCount = 0;
+        const people: ({ id: string; name: string; payout: number } & Who)[] = [];
         for (const sub of paid) {
-          const trips = (await mileageTripsAPI.getBySubmission(sub.id).catch(() => []))
-            .filter(t => t.status !== "denied" && !t.is_personal);
-          tripCount += trips.length;
+          const all = await mileageTripsAPI.getBySubmission(sub.id).catch(() => []);
+          tripCount += all.filter(t => t.status !== "denied" && !t.is_personal).length;
+          const u = (sub as any).user;
+          people.push({ id: sub.id, name: u ? `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() : "Employee", payout: Number(sub.total_payout), ...whoDidIt(sub, all, names) });
         }
         map[p.id] = {
-          employees: paid.length,
+          people,
+          employees: new Set(paid.map(s => s.user_id)).size,
           trips: tripCount,
           miles: paid.reduce((s, sub) => s + Number(sub.total_miles), 0),
           payout: paid.reduce((s, sub) => s + Number(sub.total_payout), 0),
@@ -1765,11 +1789,11 @@ function PaymentHistoryTab() {
     const subs = await mileageSubmissionsAPI.getByPeriod(p.id).catch(() => [] as MileageSubmission[]);
     const paidSubs = subs.filter(s => s.status === "paid");
     if (paidSubs.length === 0) return null;
-    const groups: { sub: MileageSubmission; trips: MileageTrip[] }[] = [];
+    const names = await loadStaffNames();
+    const groups: { sub: MileageSubmission; trips: MileageTrip[]; who: Who }[] = [];
     for (const s of paidSubs) {
-      const trips = (await mileageTripsAPI.getBySubmission(s.id).catch(() => []))
-        .filter(t => t.status !== "denied" && !t.is_personal);
-      groups.push({ sub: s, trips });
+      const all = await mileageTripsAPI.getBySubmission(s.id).catch(() => []);
+      groups.push({ sub: s, trips: all.filter(t => t.status !== "denied" && !t.is_personal), who: whoDidIt(s, all, names) });
     }
     const paidTimes = paidSubs.map(s => s.paid_at).filter(Boolean).map(d => new Date(d as string).getTime());
     const paidLabel = paidTimes.length
@@ -1827,11 +1851,13 @@ function PaymentHistoryTab() {
     let gMiles = 0, gAmt = 0;
     for (const g of groups) {
       const name = g.sub.user ? `${g.sub.user.first_name ?? ""} ${g.sub.user.last_name ?? ""}`.trim() : "—";
-      const role = g.sub.user?.role === "project_manager" ? "Project Manager" : "Sales Rep";
+      const role = g.sub.user?.role === "project_manager" ? "Project Manager" : g.sub.user?.role === "admin" ? "Admin" : "Sales Rep";
       if (y > 268) { doc.addPage(); y = 20; drawHead(); }
       // Employee sub-header
       doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(20, 20, 20);
-      doc.text(`${name}  ·  ${role}`, 14, y); y += 6;
+      doc.text(`${name}  ·  ${role}`, 14, y); y += 5;
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(120, 120, 120);
+      doc.text(whoText(g.who), 14, y); y += 5.5;
       doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(40, 40, 40);
       let sMiles = 0, sAmt = 0;
       doc.setFontSize(8.5);
@@ -1969,7 +1995,8 @@ function PaymentHistoryTab() {
           {visiblePeriods.map(p => {
             const s = stats[p.id] ?? { miles: 0, payout: 0, employees: 0, trips: 0 };
             return (
-              <div key={p.id} style={{ display: "grid", minWidth: isNarrow ? 820 : undefined, gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr) minmax(0,0.7fr) minmax(0,0.8fr) minmax(0,1fr) 150px", gap: 18, padding: "14px 22px", borderBottom: "1px solid #f1f3f5", fontSize: 13, alignItems: "center" }}>
+              <div key={p.id} style={{ borderBottom: "1px solid #f1f3f5", minWidth: isNarrow ? 820 : undefined }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr) minmax(0,0.7fr) minmax(0,0.8fr) minmax(0,1fr) 150px", gap: 18, padding: "14px 22px 8px", fontSize: 13, alignItems: "center" }}>
                 <div>
                   <div style={{ fontWeight: 700 }}>{periodLabelFull(p)}</div>
                   <div style={{ color: "#6b7280", fontSize: 11.5, marginTop: 2 }}>{s.employees} employee{s.employees !== 1 ? "s" : ""}</div>
@@ -1988,6 +2015,16 @@ function PaymentHistoryTab() {
                     <Eye style={{ width: 12, height: 12 }} />
                   </button>
                 </div>
+              </div>
+              {/* who uploaded / approved / paid, per person. Kept in view when the table scrolls sideways on a phone */}
+              <div style={{ position: "sticky", left: 0, maxWidth: isNarrow ? "calc(100vw - 48px)" : undefined, padding: "0 22px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
+                {(s.people ?? []).map((w) => (
+                  <div key={w.id} style={{ fontSize: 12, color: "#6b7280", background: "#f9fafb", borderRadius: 7, padding: "6px 10px", lineHeight: 1.6 }}>
+                    <span style={{ fontWeight: 700, color: "#0a0a0a" }}>{w.name}</span> · {fmtMoney(w.payout)}
+                    <span style={{ display: "block" }}>Uploaded by <b style={{ color: "#374151" }}>{w.uploadedBy}</b> · Approved by <b style={{ color: "#374151" }}>{w.approvedBy}</b> · Marked paid by <b style={{ color: "#374151" }}>{w.paidBy}</b></span>
+                  </div>
+                ))}
+              </div>
               </div>
             );
           })}
@@ -2036,12 +2073,13 @@ function PaymentHistoryTab() {
 
                   {reportData.groups.map((g) => {
                     const name = g.sub.user ? `${g.sub.user.first_name ?? ""} ${g.sub.user.last_name ?? ""}`.trim() : "—";
-                    const role = g.sub.user?.role === "project_manager" ? "Project Manager" : "Sales Rep";
+                    const role = g.sub.user?.role === "project_manager" ? "Project Manager" : g.sub.user?.role === "admin" ? "Admin" : "Sales Rep";
                     const sMiles = g.trips.reduce((s, t) => s + Number(t.miles), 0);
                     const sAmt = g.trips.reduce((s, t) => s + Number(t.payout), 0);
                     return (
                       <div key={g.sub.id}>
                         <div style={{ fontWeight: 700, fontSize: 12.5, marginTop: 14, marginBottom: 4 }}>{name} &nbsp;·&nbsp; <span style={{ fontWeight: 500, color: "#6b7280" }}>{role}</span></div>
+                        <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 4 }}>{whoText(g.who)}</div>
                         {g.trips.map((t) => (
                           <div key={t.id} style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "5px 0", fontSize: 12, borderBottom: "1px solid #f3f4f6", color: "#374151" }}>
                             <div>{fmt(t.trip_date)}</div>
