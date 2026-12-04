@@ -82,6 +82,12 @@ function EmployeeMileagePage() {
   const isViewAs = !!viewAsProfileId;
   const userId = viewAsProfileId || (user?.profile?.id ?? "");
   const homeAddress = (user?.profile as any)?.home_address ?? "";
+  const ownerName = `${user?.profile?.first_name ?? ""} ${user?.profile?.last_name ?? ""}`.trim();
+  const [officeAddress, setOfficeAddress] = useState("");
+  useEffect(() => {
+    supabase.from("company_settings").select("address").limit(1).maybeSingle()
+      .then(({ data }) => setOfficeAddress((data as any)?.address ?? ""));
+  }, []);
   // iPad portrait + phones reflow into cards; >=861px (desktop + iPad landscape) is untouched.
   const isNarrow = useMediaQuery("(max-width: 1024px)");
 
@@ -647,6 +653,8 @@ function EmployeeMileagePage() {
                     existingTrips={existingTrips}
                     projects={projects}
                     homeAddress={homeAddress}
+                    officeAddress={officeAddress}
+                    ownerName={ownerName}
                     onSaved={fetchAll}
                     onDirtyChange={setUploadParsed}
                   />

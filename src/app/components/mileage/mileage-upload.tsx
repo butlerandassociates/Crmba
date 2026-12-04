@@ -26,11 +26,13 @@ interface Props {
   existingTrips: { trip_date: string; end_address: string }[];
   projects: { id: string; name: string; client_id: string | null; project_id?: string | null; is_office?: boolean; clientName?: string; clientAddress?: string; client?: { address?: string; first_name?: string; last_name?: string } }[];
   homeAddress?: string;
+  officeAddress?: string;
+  ownerName?: string; // whose trips these are: client records under this name are their home, not a job
   onSaved: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function MileageUpload({ submissionId, periodMatch, periodLabel, ratePerMile, userId, existingTrips, projects, homeAddress = "", onSaved, onDirtyChange }: Props) {
+export function MileageUpload({ submissionId, periodMatch, periodLabel, ratePerMile, userId, existingTrips, projects, homeAddress = "", officeAddress = "", ownerName = "", onSaved, onDirtyChange }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [trips, setTrips] = useState<ParsedTrip[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
@@ -61,7 +63,7 @@ export function MileageUpload({ submissionId, periodMatch, periodLabel, ratePerM
     const reader = new FileReader();
     reader.onload = (e) => {
       const text = e.target?.result as string;
-      const result = parseEverlanceCSV(text, ratePerMile, existingTrips, projects, homeAddress);
+      const result = parseEverlanceCSV(text, ratePerMile, existingTrips, projects, homeAddress, { officeAddress, ownerName });
       setTrips(result.trips);
       setParseErrors(result.errors);
       setParseStats({ total: result.totalRows, skipped: result.skippedRows });
@@ -70,7 +72,7 @@ export function MileageUpload({ submissionId, periodMatch, periodLabel, ratePerM
       else toast.success(`${result.trips.length} trips loaded from CSV.`);
     };
     reader.readAsText(file);
-  }, [ratePerMile, existingTrips, projects, homeAddress]);
+  }, [ratePerMile, existingTrips, projects, homeAddress, officeAddress, ownerName]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -186,7 +188,7 @@ export function MileageUpload({ submissionId, periodMatch, periodLabel, ratePerM
         const blocked = [...subByPeriod.values()].filter((s) => s.status !== "draft");
         if (blocked.length > 0) {
           toast.error(
-            `Nothing was saved. This employee's mileage for ${blocked.map((b) => `${b.label} (${b.status})`).join(", ")} is already past draft — remove those trips from this upload, or handle that week in Pending Review first.`
+            `Nothing was saved. This employee's mileage for ${blocked.map((b) => `${b.label} (${b.status})`).join(", ")} is waiting to be paid — mark it as paid on the To Pay tab first (or remove those trips from this upload).`
           );
           return;
         }

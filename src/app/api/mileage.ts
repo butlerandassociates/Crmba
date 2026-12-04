@@ -4,6 +4,7 @@
  */
 
 import { supabase } from "@/lib/supabase";
+import { findClientByAddress, matchableClients } from "../utils/address-match";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -49,6 +50,19 @@ export interface MileageSubmission {
   user?: { id: string; first_name: string; last_name: string; role: string };
   period?: MileagePeriod;
   trips?: MileageTrip[];
+}
+
+/** One week of one person's mileage that has not been paid yet. */
+export interface UnpaidMileage {
+  id: string;
+  user_id: string;
+  userName: string;
+  status: "draft" | "submitted" | "approved";
+  weekStart: string;
+  weekEnd: string;
+  total: number;
+  miles: number;
+  tripCount: number;
 }
 
 export interface MileageTrip {
@@ -256,15 +270,19 @@ export const mileageSubmissionsAPI = {
 
   /** Get or create draft for current period */
   getOrCreateDraft: async (periodId: string, userId: string, ratePerMile: number): Promise<MileageSubmission> => {
-    const { data: existing } = await supabase
+    // A week can hold paid records plus at most one unpaid one (migration 139): mileage can be paid at any time, and
+    // trips added later for an already paid week go into a new record.
+    const { data: rows } = await supabase
       .from("mileage_submissions")
       .select("*")
       .eq("period_id", periodId)
       .eq("user_id", userId)
       .eq("is_active", true)
-      .maybeSingle();
+      .order("created_at", { ascending: false });
 
-    if (existing) return existing;
+    const open = (rows ?? []).find((r: any) => r.status !== "paid");
+    if (open) return open;
+    const lastPaid = (rows ?? [])[0];
 
     const { data, error } = await supabase
       .from("mileage_submissions")
@@ -280,8 +298,57 @@ export const mileageSubmissionsAPI = {
       })
       .select()
       .single();
-    if (error) throw new Error(error.message);
+    if (error) {
+      // migration 139 not run yet: the week can only hold one record, so keep returning the paid one
+      if (lastPaid && error.code === "23505") return lastPaid;
+      throw new Error(error.message);
+    }
     return data;
+  },
+
+  /** Admin "To Pay" list: every week not yet paid, whatever step it is at, for everyone. */
+  getUnpaid: async (): Promise<UnpaidMileage[]> => {
+    const { data, error } = await supabase
+      .from("mileage_submissions")
+      .select("id, user_id, status, total_payout, user:profiles!mileage_submissions_user_id_fkey(first_name, last_name), period:mileage_periods(week_start, week_end), trips:mileage_trips(id, miles, is_active, is_personal, status)")
+      .eq("is_active", true)
+      .in("status", ["draft", "submitted", "approved"]);
+    if (error) throw new Error(error.message);
+    return (data ?? [])
+      .map((s: any) => {
+        const active = (s.trips ?? []).filter((t: any) => t.is_active);
+        return {
+          id: s.id,
+          user_id: s.user_id,
+          userName: `${s.user?.first_name ?? ""} ${s.user?.last_name ?? ""}`.trim() || "Employee",
+          status: s.status,
+          weekStart: s.period?.week_start ?? "",
+          weekEnd: s.period?.week_end ?? "",
+          total: Number(s.total_payout) || 0,
+          miles: active.filter((t: any) => !t.is_personal && t.status !== "denied").reduce((a: number, t: any) => a + Number(t.miles), 0),
+          tripCount: active.length,
+        } as UnpaidMileage;
+      })
+      .filter((s) => s.tripCount > 0 && s.total > 0);
+  },
+
+  /** Admin: take a week from wherever it is (draft / submitted / approved) all the way to Paid. */
+  payNow: async (submissionId: string, adminId: string): Promise<void> => {
+    const now = new Date().toISOString();
+    const step = async (values: Record<string, unknown>, from: string[]) => {
+      const { error } = await supabase
+        .from("mileage_submissions")
+        .update({ ...values, updated_by: adminId })
+        .eq("id", submissionId)
+        .in("status", from);
+      if (error) throw new Error(error.message);
+    };
+    await step({ status: "submitted", submitted_at: now }, ["draft"]);
+    await step({ status: "approved", reviewed_at: now, reviewed_by: adminId }, ["submitted"]);
+    await step({ status: "paid", paid_at: now, paid_by: adminId }, ["approved"]);
+    const { data, error } = await supabase.from("mileage_submissions").select("status").eq("id", submissionId).single();
+    if (error) throw new Error(error.message);
+    if (data?.status !== "paid") throw new Error("This week could not be marked as paid. Refresh and try again.");
   },
 
   /** Admin upload tab: an employee's active drafts across all periods, with their active-trip counts */
@@ -629,8 +696,9 @@ export function parseEverlanceCSV(
   csvText: string,
   ratePerMile: number,
   existingTrips: { trip_date: string; end_address: string }[] = [],
-  projects: { id: string; name: string; client_id: string | null; project_id?: string | null; client?: { address?: string; first_name?: string; last_name?: string } }[] = [],
-  homeAddress: string = ""
+  projects: { id: string; name: string; client_id: string | null; project_id?: string | null; clientName?: string; client?: { address?: string; first_name?: string; last_name?: string } }[] = [],
+  homeAddress: string = "",
+  matchOptions: { officeAddress?: string; ownerName?: string } = {}
 ): CSVParseResult {
   const allRows = parseCSV(csvText);
   if (allRows.length === 0) {
@@ -676,13 +744,8 @@ export function parseEverlanceCSV(
 
   // ── Business/personal classifier (suggestion only — admin/employee confirms before save) ──
   // Rule (Jonathan): business = home/office → job site (and supplier runs); personal = everything else ($0).
-  const streetOf = (a: string) => (a || "").toLowerCase().split(",")[0].trim();
-  const homeStreet = streetOf(homeAddress);
-  const isJobAddr = (addr: string) => {
-    const low = (addr || "").toLowerCase();
-    return projects.some((p) => { const s = streetOf(p.client?.address ?? ""); return !!s && low.includes(s); });
-  };
-  const isHomeAddr = (addr: string) => !!homeStreet && (addr || "").toLowerCase().includes(homeStreet);
+  // Addresses are compared by house number + street name (see utils/address-match). "Base" = home / office.
+  const { clients: matchable, isBase } = matchableClients(projects, { homeAddress, ...matchOptions });
 
   for (let i = 0; i < dataRows.length; i++) {
     const row = dataRows[i];
@@ -712,23 +775,21 @@ export function parseEverlanceCSV(
     const mapRaw        = mapIdx >= 0 ? (row[mapIdx] ?? "").trim() : ""; // raw — do NOT decode entities (it's a URL)
     const map_image_url = /^https?:\/\//.test(mapRaw) ? mapRaw : null;
 
-    // Auto-match project by end_address containing the client's street address
+    // Auto-match the client whose property the trip went to. A trip BACK to home / the office belongs to the job it
+    // came from. Anything else (supplier runs, unknown stops) is left for a person to assign.
     let project_id: string | null = null;
     let client_id: string | null  = null;
     let match_confidence: "auto" | "manual" | "unmatched" = "unmatched";
 
     const endLower = end_address.toLowerCase();
-    for (const proj of projects) {
-      const clientAddr = proj.client?.address ?? "";
-      const street = clientAddr.toLowerCase().split(",")[0].trim();
-      if (street && endLower.includes(street)) {
-        // Entries are client-based: project_id is the client's project (may be null),
-        // client_id is always the client. Office/Admin has no address so never auto-matches.
-        project_id = proj.project_id ?? null;
-        client_id  = proj.client_id;
-        match_confidence = "auto";
-        break;
-      }
+    const matched = isBase(end_address)
+      ? (isBase(start_address) ? null : findClientByAddress(start_address, matchable))
+      : findClientByAddress(end_address, matchable);
+    if (matched) {
+      // Entries are client-based: project_id is the client's project (may be null), client_id is always the client.
+      project_id = matched.project_id ?? null;
+      client_id  = matched.client_id;
+      match_confidence = "auto";
     }
 
     const is_duplicate = existingTrips.some(
@@ -739,10 +800,10 @@ export function parseEverlanceCSV(
     //  - touches a job site (start or end) → Business
     //  - else if it involves home but no job (home↔non-job) → Personal (suggested)
     //  - else (unmatched, no home signal) → leave Business-pending for admin review
-    const touchesJob = match_confidence === "auto" || isJobAddr(start_address);
+    const touchesJob = match_confidence === "auto" || findClientByAddress(start_address, matchable) !== null;
     let is_personal = false;
     let auto_personal = false;
-    if (!touchesJob && (isHomeAddr(start_address) || isHomeAddr(end_address))) {
+    if (!touchesJob && homeAddress && (isBase(start_address) || isBase(end_address))) {
       is_personal = true;
       auto_personal = true;
     }

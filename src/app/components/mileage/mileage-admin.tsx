@@ -25,6 +25,7 @@ import {
 import { notificationsAPI } from "../../api/notifications";
 import { supabase } from "@/lib/supabase";
 import { MileageUpload } from "./mileage-upload";
+import { MileageToPayTab } from "./mileage-to-pay";
 import jsPDF from "jspdf";
 import baLogoUrl from "@/assets/ba-logo.png";
 
@@ -70,7 +71,7 @@ function avatarBg(name: string) {
   return COLORS[h % COLORS.length];
 }
 
-type AdminTab = "pending" | "all" | "upload" | "history";
+type AdminTab = "topay" | "pending" | "all" | "upload" | "history";
 
 // A selectable entry in the mileage client picker. Sourced from ALL non-discarded
 // pipeline clients (client_id = the key), plus a synthetic "Office/Admin" entry.
@@ -83,18 +84,29 @@ export type ClientOption = {
   clientName: string;         // display name (or "Office/Admin")
   clientAddress: string;      // display + CSV match
   is_office?: boolean;
+  is_discarded?: boolean;
   client?: { address?: string; first_name?: string; last_name?: string };
 };
 
-/** Load all non-discarded pipeline clients (+ their project if any) as picker options,
- *  with a synthetic "Office/Admin" entry first. Single source of truth = the clients table. */
+/** Load ALL clients (+ their project if any) as picker options, with a synthetic "Office/Admin" entry first. Includes
+ *  discarded ones (Jonathan, Dec 6 2026: trips must be attributable to them too); current clients come first so they
+ *  win when two records share an address. Single source of truth = the clients table. */
 export async function loadClientOptions(): Promise<ClientOption[]> {
-  const { data } = await supabase
-    .from("clients")
-    .select("id, first_name, last_name, address, projects(id, name)")
-    .eq("is_discarded", false)
-    .order("first_name");
-  const clients: ClientOption[] = (data ?? []).map((c: any) => {
+  // page through: the table holds more rows than one request returns
+  const data: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data: page, error } = await supabase
+      .from("clients")
+      .select("id, first_name, last_name, address, is_discarded, projects(id, name)")
+      .order("is_discarded")
+      .order("first_name")
+      .order("id")
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    data.push(...(page ?? []));
+    if ((page ?? []).length < 1000) break;
+  }
+  const clients: ClientOption[] = data.map((c: any) => {
     const proj = (c.projects ?? [])[0];
     const clientName = `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "Client";
     return {
@@ -102,6 +114,7 @@ export async function loadClientOptions(): Promise<ClientOption[]> {
       name: proj?.name ?? clientName,
       client_id: c.id,
       project_id: proj?.id ?? null,
+      is_discarded: !!c.is_discarded,
       clientName,
       clientAddress: c.address ?? "",
       client: { address: c.address ?? "", first_name: c.first_name, last_name: c.last_name },
@@ -1386,13 +1399,15 @@ function AllTripsTab() {
 
 // ─── Upload CSV Tab ───────────────────────────────────────────────────────────
 
-function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange }: {
+function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange, onGoToPay }: {
   period: MileagePeriod | null;
   settings: MileageSettings | null;
   adminId: string;
   onUploaded: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onGoToPay: () => void;
 }) {
+  const [officeAddress, setOfficeAddress] = useState("");
   const [employees, setEmployees] = useState<{ id: string; name: string; role: string; home_address: string }[]>([]);
   const [selectedEmp, setSelectedEmp] = useState<string>("");
   const [empOpen, setEmpOpen] = useState(false);
@@ -1422,7 +1437,17 @@ function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange }: 
       .in("role", ["project_manager", "sales_rep", "admin"]).eq("is_active", true).order("first_name")
       .then(({ data }) => setEmployees((data ?? []).map((p: any) => ({ id: p.id, name: `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim(), role: p.role, home_address: p.home_address ?? "" }))));
     loadClientOptions().then(setProjects).catch(console.error);
+    supabase.from("company_settings").select("address").limit(1).maybeSingle()
+      .then(({ data }) => setOfficeAddress((data as any)?.address ?? ""));
   }, []);
+
+  // Start on your own name: the usual upload is your own trips, and the picker was easy to miss.
+  const preselected = useRef(false);
+  useEffect(() => {
+    if (preselected.current || selectedEmp || !employees.some(e => e.id === adminId)) return;
+    preselected.current = true;
+    selectEmployee(adminId);
+  }, [employees, adminId]);
 
   const loadEmployeeState = async (empId: string) => {
     const [d, keys] = await Promise.all([
@@ -1560,6 +1585,8 @@ function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange }: 
               existingTrips={existingTrips}
               projects={projects}
               homeAddress={employees.find(e => e.id === selectedEmp)?.home_address ?? ""}
+              officeAddress={officeAddress}
+              ownerName={selName}
               onSaved={refreshDraft}
               onDirtyChange={setUploadParsed}
             />
@@ -1569,6 +1596,10 @@ function UploadCSVTab({ period, settings, adminId, onUploaded, onDirtyChange }: 
                   {savedCount} trip{savedCount !== 1 ? "s" : ""} saved as {selName}'s draft across {drafts.length} weekly period{drafts.length !== 1 ? "s" : ""} · {fmtMoney(draftPayout)} · not yet submitted
                 </span>
                 <div style={{ display: "flex", gap: 8 }}>
+                  <button onClick={onGoToPay}
+                    style={{ border: 0, background: "#059669", color: "#fff", fontSize: 13, fontWeight: 600, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
+                    Go to To Pay
+                  </button>
                   <button onClick={() => handleSubmit(false)} disabled={submitting}
                     style={{ border: "1px solid #d1d5db", background: "#fff", color: "#0a0a0a", fontSize: 13, fontWeight: 600, padding: "8px 16px", borderRadius: 8, cursor: "pointer", opacity: submitting ? 0.6 : 1 }}>
                     {submitting ? "Submitting…" : "Submit for Review"}
@@ -2057,7 +2088,7 @@ export function MileageAdmin() {
   const { user } = useAuth();
   const adminId = user?.profile?.id ?? "";
 
-  const [tab, setTab] = useState<AdminTab>("pending");
+  const [tab, setTab] = useState<AdminTab>("topay");
   const [uploadDirty, setUploadDirty] = useState(false);
   const [pendingDirty, setPendingDirty] = useState(false);
   const [navConfirm, setNavConfirm] = useState<{ next: AdminTab; kind: "upload" | "pending" } | null>(null);
@@ -2196,7 +2227,7 @@ export function MileageAdmin() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 800, letterSpacing: "-.02em", margin: "0 0 6px" }}>Mileage</h1>
-          <p style={{ margin: 0, color: "#6b7280", fontSize: 14 }}>Review, approve, and pay out employee mileage reimbursements</p>
+          <p style={{ margin: 0, color: "#6b7280", fontSize: 14 }}>Upload trips and pay mileage any time</p>
         </div>
         <button onClick={() => switchTab("upload")}
           style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 14px", borderRadius: 9, fontSize: 13, fontWeight: 600, border: 0, background: "#0a0a0a", color: "#fff", cursor: "pointer" }}>
@@ -2205,9 +2236,10 @@ export function MileageAdmin() {
       </div>
 
       {/* Tabs */}
-      <div style={{ display: "flex", gap: 28, borderBottom: "1px solid #e5e7eb", margin: "24px 0 0" }}>
+      <div style={{ display: "flex", gap: 28, borderBottom: "1px solid #e5e7eb", margin: "24px 0 0", overflowX: "auto", overflowY: "hidden", whiteSpace: "nowrap", scrollbarWidth: "none" }}>
         {([
-          { key: "pending", label: "Pending Review", count: pendingCount },
+          { key: "topay",   label: "To Pay" },
+          { key: "pending", label: "By Week", count: pendingCount },
           { key: "all",     label: "All Trips" },
           { key: "upload",  label: "Upload CSV" },
           { key: "history", label: "Payment History" },
@@ -2283,6 +2315,7 @@ export function MileageAdmin() {
             <p style={{ margin: 0, fontSize: 13.5, color: "#6b7280" }}>The current mileage period is being created. Refresh in a moment.</p>
           </div>
         )}
+        {tab === "topay" && <MileageToPayTab adminId={adminId} onUpload={() => switchTab("upload")} onChanged={loadKpis} />}
         {tab === "all" && <AllTripsTab />}
         {tab === "upload" && (
           <UploadCSVTab
@@ -2290,6 +2323,7 @@ export function MileageAdmin() {
             settings={settings}
             adminId={adminId}
             onDirtyChange={setUploadDirty}
+            onGoToPay={() => { setUploadDirty(false); setTab("topay"); }}
             onUploaded={() => mileageSubmissionsAPI.getByPeriod(currentPeriod?.id ?? "").then(s => setPendingCount(s.filter(x => x.status === "submitted").length)).catch(() => {})}
           />
         )}
