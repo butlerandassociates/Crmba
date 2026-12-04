@@ -1699,8 +1699,11 @@ function whoDidIt(sub: any, trips: any[], names: Record<string, string>): Who {
 
 const whoText = (w: Who) => `Uploaded by ${w.uploadedBy}  ·  Approved by ${w.approvedBy}  ·  Marked paid by ${w.paidBy}`;
 
+const generatedOn = () => new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
 function PaymentHistoryTab() {
   const isNarrow = useMediaQuery("(max-width: 1024px)");
+  const isPhone = useMediaQuery("(max-width: 640px)"); // report preview: stack each trip so addresses show in full
   const [periods, setPeriods] = useState<MileagePeriod[]>([]);
   const [stats, setStats] = useState<Record<string, { miles: number; payout: number; employees: number; trips: number; paidOn?: string; people?: ({ id: string; name: string; payout: number } & Who)[] }>>({});
   const [loading, setLoading] = useState(true);
@@ -1856,7 +1859,7 @@ function PaymentHistoryTab() {
       // Employee sub-header
       doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(20, 20, 20);
       doc.text(`${name}  ·  ${role}`, 14, y); y += 5;
-      doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(120, 120, 120);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(55, 55, 55);
       doc.text(whoText(g.who), 14, y); y += 5.5;
       doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(40, 40, 40);
       let sMiles = 0, sAmt = 0;
@@ -1891,7 +1894,7 @@ function PaymentHistoryTab() {
     doc.text(fmtMoney(gAmt), C.amount, y, { align: "right" });
 
     doc.setTextColor(120, 120, 120); doc.setFont("helvetica", "normal"); doc.setFontSize(9);
-    doc.text("Thank you for choosing Butler & Associates Construction, Inc.", 105, 288, { align: "center" });
+    doc.text(`Report generated ${generatedOn()}`, 105, 288, { align: "center" });
 
     return doc;
   };
@@ -2046,28 +2049,28 @@ function PaymentHistoryTab() {
                 <button onClick={() => setReportData(null)} className="text-muted-foreground hover:text-foreground transition-colors text-lg leading-none px-1">✕</button>
               </div>
             </div>
-            <div className="thin-scroll flex-1 overflow-y-auto bg-gray-100" style={{ padding: 24 }}>
+            <div className="thin-scroll flex-1 overflow-y-auto bg-gray-100" style={{ padding: isPhone ? 8 : 24 }}>
               {/* A4-ish white sheet */}
               <div style={{ background: "#fff", maxWidth: 680, minHeight: 940, margin: "0 auto", boxShadow: "0 1px 6px rgba(0,0,0,.12)", display: "flex", flexDirection: "column" }}>
                 {/* Branded header — matches proposal */}
-                <div style={{ background: "#0a0a0a", padding: "20px 28px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
+                <div style={{ background: "#0a0a0a", padding: isPhone ? "14px" : "20px 28px", display: "flex", flexDirection: isPhone ? "column-reverse" : "row", justifyContent: "space-between", alignItems: "flex-start", gap: isPhone ? 10 : 16 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                    <img src={baLogoUrl} alt="B&A" style={{ height: 46, width: "auto", flexShrink: 0 }} onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
+                    <img src={baLogoUrl} alt="B&A" style={{ height: isPhone ? 32 : 46, width: "auto", flexShrink: 0 }} onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
                     <div>
-                      <div style={{ color: "#fff", fontWeight: 600, fontSize: 15.5 }}>Butler &amp; Associates Construction, Inc.</div>
+                      <div style={{ color: "#fff", fontWeight: 600, fontSize: isPhone ? 13 : 15.5 }}>Butler &amp; Associates Construction, Inc.</div>
                       <div style={{ color: "rgba(255,255,255,.65)", fontSize: 10.5, marginTop: 3 }}>6275 University Drive NW, Suite 37-314, Huntsville, AL 35806</div>
                       <div style={{ color: "rgba(255,255,255,.65)", fontSize: 10.5 }}>(256) 617-4691 &nbsp;·&nbsp; info@butlerconstruction.co</div>
                     </div>
                   </div>
                   <div style={{ color: "#bb984d", fontSize: 9, fontWeight: 600, letterSpacing: ".18em", flexShrink: 0 }}>MILEAGE REPORT</div>
                 </div>
-                <div style={{ padding: "20px 28px 24px", flex: 1 }}>
+                <div style={{ padding: isPhone ? "16px 14px 20px" : "20px 28px 24px", flex: 1 }}>
                   <div style={{ fontWeight: 700, fontSize: 13 }}>Period: {periodLabelFull(reportData.period)}</div>
                   <div style={{ color: "#6b7280", fontSize: 12, marginTop: 4 }}>Paid on: {reportData.paidLabel}</div>
                   <div style={{ color: "#6b7280", fontSize: 12 }}>Status: Paid</div>
 
                   {/* Column header */}
-                  <div style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "10px 0 6px", borderBottom: "1px solid #e5e7eb", marginTop: 18, color: "#9ca3af", fontSize: 9.5, fontWeight: 700, letterSpacing: ".06em" }}>
+                  <div style={{ display: isPhone ? "none" : "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "10px 0 6px", borderBottom: "1px solid #e5e7eb", marginTop: 18, color: "#9ca3af", fontSize: 9.5, fontWeight: 700, letterSpacing: ".06em" }}>
                     <div>DATE</div><div>FROM</div><div>TO</div><div>CLIENT</div><div style={{ textAlign: "right" }}>MILES</div><div style={{ textAlign: "right" }}>AMOUNT</div>
                   </div>
 
@@ -2079,19 +2082,34 @@ function PaymentHistoryTab() {
                     return (
                       <div key={g.sub.id}>
                         <div style={{ fontWeight: 700, fontSize: 12.5, marginTop: 14, marginBottom: 4 }}>{name} &nbsp;·&nbsp; <span style={{ fontWeight: 500, color: "#6b7280" }}>{role}</span></div>
-                        <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 4 }}>{whoText(g.who)}</div>
-                        {g.trips.map((t) => (
-                          <div key={t.id} style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "5px 0", fontSize: 12, borderBottom: "1px solid #f3f4f6", color: "#374151" }}>
-                            <div>{fmt(t.trip_date)}</div>
-                            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.start_address}>{(t.start_address || "—").split(",")[0]}</div>
-                            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={t.end_address}>{(t.end_address || "—").split(",")[0]}</div>
-                            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.client ? `${t.client.first_name ?? ""} ${t.client.last_name ?? ""}`.trim() || "—" : "—"}</div>
-                            <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMiles(Number(t.miles))}</div>
-                            <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMoney(Number(t.payout))}</div>
-                          </div>
-                        ))}
-                        <div style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "6px 0", fontSize: 12, fontWeight: 700, color: "#6b7280" }}>
-                          <div></div><div></div><div></div><div style={{ textAlign: "right" }}>Subtotal</div>
+                        <div style={{ fontSize: 11.5, color: "#374151", marginBottom: 4 }}>{whoText(g.who)}</div>
+                        {g.trips.map((t) => {
+                          const from = (t.start_address || "—").split(",")[0];
+                          const to = (t.end_address || "—").split(",")[0];
+                          const client = t.client ? `${t.client.first_name ?? ""} ${t.client.last_name ?? ""}`.trim() || "—" : "—";
+                          if (isPhone) return (
+                            <div key={t.id} style={{ padding: "7px 0", fontSize: 12, borderBottom: "1px solid #f3f4f6", color: "#374151" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontVariantNumeric: "tabular-nums" }}>
+                                <span style={{ fontWeight: 600 }}>{fmt(t.trip_date)}</span>
+                                <span>{fmtMiles(Number(t.miles))} mi · <b>{fmtMoney(Number(t.payout))}</b></span>
+                              </div>
+                              <div style={{ overflowWrap: "anywhere" }}>{from} → {to}</div>
+                              {client !== "—" && <div style={{ color: "#6b7280", fontSize: 11 }}>{client}</div>}
+                            </div>
+                          );
+                          return (
+                            <div key={t.id} style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "5px 0", fontSize: 12, borderBottom: "1px solid #f3f4f6", color: "#374151" }}>
+                              <div>{fmt(t.trip_date)}</div>
+                              <div style={{ overflowWrap: "anywhere" }} title={t.start_address}>{from}</div>
+                              <div style={{ overflowWrap: "anywhere" }} title={t.end_address}>{to}</div>
+                              <div style={{ overflowWrap: "anywhere" }}>{client}</div>
+                              <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMiles(Number(t.miles))}</div>
+                              <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMoney(Number(t.payout))}</div>
+                            </div>
+                          );
+                        })}
+                        <div style={isPhone ? { display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0", fontSize: 12, fontWeight: 700, color: "#6b7280" } : { display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "6px 0", fontSize: 12, fontWeight: 700, color: "#6b7280" }}>
+                          {!isPhone && <><div></div><div></div><div></div></>}<div style={{ textAlign: "right" }}>Subtotal</div>
                           <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMiles(sMiles)}</div>
                           <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMoney(sAmt)}</div>
                         </div>
@@ -2100,8 +2118,8 @@ function PaymentHistoryTab() {
                   })}
 
                   {/* Grand total */}
-                  <div style={{ display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px", gap: 10, padding: "10px 0 0", marginTop: 8, borderTop: "2px solid #d1d5db", fontSize: 13, fontWeight: 800 }}>
-                    <div>Total</div><div></div><div></div><div></div>
+                  <div style={{ ...(isPhone ? { display: "flex", justifyContent: "space-between" } : { display: "grid", gridTemplateColumns: "56px 1.3fr 1.3fr 1fr 54px 72px" }), gap: 10, padding: "10px 0 0", marginTop: 8, borderTop: "2px solid #d1d5db", fontSize: 13, fontWeight: 800 }}>
+                    <div>Total</div>{!isPhone && <><div></div><div></div><div></div></>}
                     <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtMiles(reportData.totalMiles)}</div>
                     <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums", color: "#059669" }}>{fmtMoney(reportData.totalAmt)}</div>
                   </div>
@@ -2109,7 +2127,7 @@ function PaymentHistoryTab() {
                 </div>
                 {/* Thank-you footer — like the proposal */}
                 <div style={{ borderTop: "1px solid #e5e7eb", padding: "14px 28px 22px", textAlign: "center" }}>
-                  <div style={{ color: "#9ca3af", fontSize: 10.5 }}>Thank you for choosing Butler &amp; Associates Construction, Inc.</div>
+                  <div style={{ color: "#9ca3af", fontSize: 10.5 }}>Report generated {generatedOn()}</div>
                 </div>
               </div>
             </div>
