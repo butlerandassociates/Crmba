@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { formatCurrency } from "@/app/utils/format";
 import { useRealtimeRefetch } from "../hooks/useRealtimeRefetch";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -7,7 +7,7 @@ import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
 import { Checkbox } from "./ui/checkbox";
-import { Plus, Search, Mail, Phone, Loader2, CalendarCheck, Calendar, Users, Trash2, MoveRight, GitMerge, X, Upload, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, TrendingUp, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall } from "lucide-react";
+import { Plus, Search, Mail, Phone, Loader2, CalendarCheck, Calendar, Users, Trash2, MoveRight, GitMerge, X, Upload, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, TrendingUp, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall, List, Map as MapIcon } from "lucide-react";
 import { SkeletonList } from "./ui/page-loader";
 import { clientsAPI, leadSourcesAPI, pipelineStagesAPI } from "../utils/api";
 import { supabase } from "@/lib/supabase";
@@ -33,6 +33,9 @@ import {
 import { Textarea } from "./ui/textarea";
 import { toast } from "sonner";
 
+// Leaflet + map tiles only load when someone opens the map
+const InstallationMapView = lazy(() => import("./installation-map/installation-map-view").then((m) => ({ default: m.InstallationMapView })));
+
 const PM_STAGES = ["sold", "active", "completed"];
 const SALES_REP_STAGES = ["scheduled", "selling", "sold", "active", "completed"];
 
@@ -50,6 +53,8 @@ export function ClientsList() {
   stageRef.current = stageFilter;
 
   const [searchTerm, setSearchTerm] = useState("");
+  const [completedView, setCompletedView] = useState<"list" | "map">("list");
+  const showMap = stageFilter === "completed" && completedView === "map";
   const [filterPM, setFilterPM] = useState("");
   const [filterSalesRep, setFilterSalesRep] = useState("");
   const [filterCrew, setFilterCrew] = useState("");
@@ -1224,11 +1229,41 @@ export function ClientsList() {
       {!loading && !error && (
         <>
           {stageFilter && (
-            <p className="text-sm text-muted-foreground mb-3">
-              {stageClients.length} clients in <span className="capitalize">{stageFilter}</span>
-            </p>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted-foreground">
+                {stageClients.length} clients in <span className="capitalize">{stageFilter}</span>
+              </p>
+              {stageFilter === "completed" && (
+                <div className="flex rounded-lg border bg-card p-1 shadow-sm" role="tablist" aria-label="Completed view">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!showMap}
+                    onClick={() => setCompletedView("list")}
+                    className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition ${!showMap ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    <List className="h-4 w-4" /> List
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={showMap}
+                    onClick={() => setCompletedView("map")}
+                    className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition ${showMap ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    <MapIcon className="h-4 w-4" /> Installation Map
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-          <ClientTable list={stageClients} stage={stageFilter} />
+          {showMap ? (
+            <Suspense fallback={<div className="flex min-h-[420px] items-center justify-center rounded-xl border bg-card"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}>
+              <InstallationMapView clients={filterClients(stageClients)} />
+            </Suspense>
+          ) : (
+            <ClientTable list={stageClients} stage={stageFilter} />
+          )}
         </>
       )}
 

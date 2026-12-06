@@ -19,13 +19,13 @@ type Props = {
 // Site photos are full-size phone pictures (4000+ px, 5-7 MB each). The grid asks Supabase Storage for a small
 // square copy (~20 KB) and only the full-size viewer loads the original; if resizing isn't available for a file it
 // falls back to the original, and if that can't be drawn either (e.g. HEIC) the tile links to the file.
-const thumbUrl = (url: string) =>
+export const thumbUrl = (url: string) =>
   url.includes("/storage/v1/object/public/")
     ? `${url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/")}?width=480&height=480&resize=cover&quality=70`
     : url;
 
 // Most browsers can't open an iPhone HEIC, so its full-size view uses a 2000 px JPEG rendition; everything else opens the original.
-const viewUrl = (f: any) =>
+export const viewUrl = (f: any) =>
   /hei[cf]/i.test(f.mime_type ?? "") || /\.hei[cf]$/i.test(f.file_url ?? "")
     ? thumbUrl(f.file_url).replace("width=480&height=480&resize=cover", "width=2000&resize=contain")
     : f.file_url;

@@ -1,0 +1,46 @@
+/* Installation Map pins (Jonathan's Figma "Installation-Map", Dec 4 2026) */
+.im-pin {
+  display: flex;
+  height: 28px;
+  width: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(30, 20, 60, 0.35);
+  border: 2px solid #8f35e4;
+  transition: transform 150ms ease;
+}
+.im-pin:hover { transform: scale(1.12); }
+.im-pin-dot {
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #8f35e4;
+}
+.im-pin.is-selected {
+  transform: scale(1.25);
+  background: #8f35e4;
+  border-color: #fff;
+}
+.im-pin.is-selected .im-pin-dot { background: #fff; }
+
+.im-cluster {
+  display: flex;
+  height: 58px;
+  width: 58px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgba(143, 53, 228, 0.92);
+  color: #fff;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 14px rgba(30, 20, 60, 0.35);
+  line-height: 1;
+  cursor: pointer;
+}
+.im-cluster strong { font-size: 16px; font-weight: 700; }
+.im-cluster span { margin-top: 2px; font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.im-photo-strip { scrollbar-width: thin; }
