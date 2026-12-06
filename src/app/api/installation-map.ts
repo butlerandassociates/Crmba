@@ -10,7 +10,20 @@
 
 import { supabase } from "@/lib/supabase";
 
-export type MapPhoto = { id: string; url: string; name: string; mime: string | null; createdAt: string };
+export type MapPhoto = { id: string; url: string; name: string; mime: string | null; createdAt: string; stage: "before" | "after" | null };
+
+/** Supabase Storage serves a public file as a download (with this file name) when ?download= is added. */
+export const downloadUrl = (p: MapPhoto) => {
+  try {
+    const u = new URL(p.url);
+    u.searchParams.set("download", p.name || "photo");
+    return u.toString();
+  } catch {
+    return p.url;
+  }
+};
+
+const STAGE_ORDER = { before: 0, after: 1 } as const;
 
 export type MapJob = {
   clientId: string;
@@ -24,7 +37,8 @@ export type MapJob = {
   lat: number | null;
   lng: number | null;
   locationStatus: "ok" | "not_found" | "manual" | "pending";
-  /** placed by street name or ZIP only (new street not on any map yet) */
+  locationSource: string | null;
+  /** placed on the client's street, not the exact house (house not on public maps yet) */
   approximate: boolean;
   /** raw address parts, for the browser-side lookup */
   addr: { address: string; city: string; state: string; zip: string };
@@ -48,34 +62,61 @@ export const fullAddress = (c: { address?: string | null; city?: string | null; 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Photon (OpenStreetMap data, free, no key). Only accepts results in the client's state and of the expected kind.
-async function photon(q: string, kind: "house" | "street" | "zip", state: string, zip: string): Promise<Pos | null> {
-  const tag = kind === "street" ? "&osm_tag=highway" : kind === "zip" ? "&osm_tag=place:postcode" : "";
-  const res = await fetch(`https://photon.komoot.io/api/?limit=5&lat=34.73&lon=-86.66&q=${encodeURIComponent(q)}${tag}`);
-  if (!res.ok) return null;
-  const json = await res.json();
-  const wantState = !state || /^(al|alabama)$/i.test(state) ? "alabama" : state.toLowerCase();
-  const hit = (json?.features ?? []).find((f: any) => {
-    const p = f?.properties ?? {};
-    if (wantState.length > 2 && (p.state ?? "").toLowerCase() !== wantState) return false;
-    if (kind === "house") return !!p.housenumber;
-    if (kind === "zip") return p.name === zip;
-    return true;
-  });
-  const c = hit?.geometry?.coordinates;
-  return c && Number.isFinite(c[0]) && Number.isFinite(c[1]) ? { lat: c[1], lng: c[0] } : null;
-}
+// keep in sync with streetCore in supabase/functions/geocode-client-locations/index.ts
+const DROP = new Set(["n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest",
+  "dr", "drive", "rd", "road", "ln", "lane", "st", "street", "ave", "av", "avenue", "blvd", "boulevard", "cir", "circle", "ct", "court",
+  "trl", "trail", "loop", "way", "pkwy", "parkway", "ter", "terrace", "pl", "place", "hwy", "highway", "cv", "cove", "pt", "point", "xing", "crossing", "run", "ridge"]);
+export const streetCore = (s: string) =>
+  s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w && !DROP.has(w)).join(" ");
+const splitStreet = (address: string) => {
+  const first = address.split(",")[0].trim();
+  const m = first.match(/^(\d+[a-z]?)\s+(.*)$/i);
+  return { number: (m?.[1] ?? "").toLowerCase(), core: streetCore(m ? m[2] : first), name: m ? m[2] : first };
+};
+const sameStreet = (a: string, b: string) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));
+const inState = (p: any, state: string) => {
+  const want = !state || /^(al|alabama)$/i.test(state) ? "alabama" : state.toLowerCase();
+  return want.length <= 2 || (p.state ?? "").toLowerCase() === want;
+};
 
-async function nominatim(params: string): Promise<Pos | null> {
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&${params}`);
-  if (!res.ok) return null;
-  const hit = (await res.json())?.[0];
-  const lat = Number(hit?.lat), lng = Number(hit?.lon);
-  return hit && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+/**
+ * Exact house (house number AND street name must match the client's), or the client's own street when the house
+ * itself isn't on the map yet. Photon first, then OpenStreetMap. Nothing coarser: a ZIP-centre pin is misleading.
+ */
+async function lookup(job: MapJob, full: string): Promise<{ pos: Pos; source: "photon2" | "nominatim2" | "street2" } | null> {
+  const { number, core, name } = splitStreet(job.addr.address);
+  if (!core) return null;
+  const st = job.addr.state || "AL";
+  const pos = (c: any): Pos | null => (c && Number.isFinite(c[0]) && Number.isFinite(c[1]) ? { lat: c[1], lng: c[0] } : null);
+
+  const ph = await fetch(`https://photon.komoot.io/api/?limit=8&lat=34.73&lon=-86.66&q=${encodeURIComponent(full)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const feats: any[] = ph?.features ?? [];
+  const house = feats.find((f) => {
+    const p = f.properties ?? {};
+    return inState(p, st) && number && String(p.housenumber ?? "").toLowerCase() === number && sameStreet(streetCore(p.street ?? ""), core);
+  });
+  if (house && pos(house.geometry?.coordinates)) return { pos: pos(house.geometry.coordinates)!, source: "photon2" };
+
+  await sleep(1100);
+  const nm = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=us&q=${encodeURIComponent(full)}`)
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const nHouse = (nm ?? []).find((h: any) => number && String(h.address?.house_number ?? "").toLowerCase() === number && sameStreet(streetCore(h.address?.road ?? ""), core));
+  if (nHouse) return { pos: { lat: Number(nHouse.lat), lng: Number(nHouse.lon) }, source: "nominatim2" };
+
+  // house not mapped yet (new build): the client's own street, matched by name, near their city/ZIP
+  const sq = [name, job.addr.city, st, job.addr.zip].filter(Boolean).join(" ");
+  const ps = await fetch(`https://photon.komoot.io/api/?limit=8&lat=34.73&lon=-86.66&osm_tag=highway&q=${encodeURIComponent(sq)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const street = (ps?.features ?? []).find((f: any) => {
+    const p = f.properties ?? {};
+    if (!inState(p, st) || !sameStreet(streetCore(p.name ?? ""), core)) return false;
+    return !job.addr.zip || !p.postcode || p.postcode === job.addr.zip || (job.addr.city && (p.city ?? "").toLowerCase() === job.addr.city.toLowerCase());
+  });
+  if (street && pos(street.geometry?.coordinates)) return { pos: pos(street.geometry.coordinates)!, source: "street2" };
+  return null;
 }
 
 export const installationMapAPI = {
-  /** Census lookup (server side) for completed clients without a position yet. */
+  /** Census lookup (server side) for completed clients without a verified position. */
   geocodeMissing: async (): Promise<{ remaining: number; looked_up: number } | null> => {
     const { data, error } = await supabase.functions.invoke("geocode-client-locations", { body: {} });
     if (error) return null;
@@ -83,40 +124,30 @@ export const installationMapAPI = {
   },
 
   /**
-   * Browser-side lookup for one address the Census couldn't place: exact address, then the street (house number
-   * dropped), then the ZIP area. Saves it when the viewer is allowed to (admins); returns the position either way.
+   * Browser-side lookup for an address the Census couldn't place (both Photon and OpenStreetMap refuse Supabase's
+   * servers). Saves the outcome when the viewer may (admins), so it runs once; returns the position either way.
    */
   locateInBrowser: async (job: MapJob): Promise<{ pos: Pos; source: string } | null> => {
-    const { address, city, state, zip: rawZip } = job.addr;
     const full = fullAddress(job.addr);
     if (!full) return null;
-    const zip = rawZip || (full.match(/\b(\d{5})(?:-\d{4})?\b(?!.*\b\d{5}\b)/)?.[1] ?? "");
-    const st = state || "AL";
-    const streetOnly = address.split(",")[0].replace(/^\s*\d+[A-Za-z]?\s+/, "").trim();
+    const hit = await lookup(job, full).catch(() => null);
+    // RLS lets only admins write; for anyone else the pin just shows for this visit
+    await supabase.from("client_locations").upsert(
+      hit
+        ? { client_id: job.clientId, lat: hit.pos.lat, lng: hit.pos.lng, address_used: full, status: "ok", source: hit.source, geocoded_at: new Date().toISOString() }
+        : { client_id: job.clientId, lat: null, lng: null, address_used: full, status: "not_found", source: "tried2", geocoded_at: new Date().toISOString() },
+      { onConflict: "client_id" },
+    );
+    return hit;
+  },
 
-    const steps: [string, () => Promise<Pos | null>][] = [
-      ["photon", () => photon(full, "house", st, zip)],
-      ["nominatim", () => nominatim(`q=${encodeURIComponent(full)}`)],
-    ];
-    if (streetOnly) steps.push(["approx_street", () => photon([streetOnly, city, st, zip].filter(Boolean).join(" "), "street", st, zip)]);
-    if (zip) {
-      steps.push(["approx_zip", () => photon(zip, "zip", st, zip)]);
-      steps.push(["approx_zip", () => nominatim(`postalcode=${zip}`)]);
-    }
-
-    for (const [source, run] of steps) {
-      const pos = await run().catch(() => null);
-      if (pos) {
-        // RLS lets only admins write; for anyone else the pin just shows for this visit
-        await supabase.from("client_locations").upsert(
-          { client_id: job.clientId, lat: pos.lat, lng: pos.lng, address_used: full, status: "ok", source, geocoded_at: new Date().toISOString() },
-          { onConflict: "client_id" },
-        );
-        return { pos, source };
-      }
-      await sleep(source.startsWith("approx") || source === "nominatim" ? 1100 : 300);   // OpenStreetMap: 1 request/second
-    }
-    return null;
+  /** Admin places (or corrects) a pin by hand; a manual pin is never overwritten by a lookup. */
+  saveManual: async (job: MapJob, pos: Pos) => {
+    const { error } = await supabase.from("client_locations").upsert(
+      { client_id: job.clientId, lat: pos.lat, lng: pos.lng, address_used: fullAddress(job.addr) || "(no address)", status: "manual", source: "manual", geocoded_at: new Date().toISOString() },
+      { onConflict: "client_id" },
+    );
+    if (error) throw new Error(error.message);
   },
 
   /** Map details for the given completed clients (rows from clientsAPI.getAll). */
@@ -124,16 +155,21 @@ export const installationMapAPI = {
     const ids = clients.map((c) => c.id);
     if (ids.length === 0) return [];
 
-    const [extra, files, locations, scopeRows] = await Promise.all([
+    const photoQuery = (cols: string) => supabase.from("client_files").select(cols)
+      .in("client_id", ids).eq("file_type", "photo").order("created_at", { ascending: true });
+    const [extra, filesTagged, locations, scopeRows] = await Promise.all([
       supabase.from("clients").select("id, scope_of_work, projects(completed_at)").in("id", ids),
-      supabase.from("client_files").select("id, client_id, file_name, file_url, file_type, mime_type, created_at")
-        .in("client_id", ids).eq("file_type", "photo").order("created_at", { ascending: true }),
+      photoQuery("id, client_id, file_name, file_url, file_type, mime_type, created_at, photo_stage"),
       supabase.from("client_locations").select("client_id, lat, lng, status, source, address_used").in("client_id", ids),
       // clients.scope_of_work holds scope_of_work ids (older imports hold names); inactive scopes included so old jobs still read
       supabase.from("scope_of_work").select("id, name"),
     ]);
     const scopeName = new Map((scopeRows.data ?? []).map((s: any) => [s.id, s.name]));
     if (extra.error) throw new Error(extra.error.message);
+    // photo_stage exists once migration 141 has run; before that, load photos without tags
+    const files: any = filesTagged.error && /photo_stage/.test(filesTagged.error.message)
+      ? await photoQuery("id, client_id, file_name, file_url, file_type, mime_type, created_at")
+      : filesTagged;
     if (files.error) throw new Error(files.error.message);
     // client_locations is missing until migration 140 runs: the map still loads, just without pins
     const locRows = locations.error ? [] : (locations.data ?? []);
@@ -144,8 +180,12 @@ export const installationMapAPI = {
     for (const f of files.data ?? []) {
       if (!isImage(f)) continue;
       const list = photosById.get(f.client_id) ?? [];
-      list.push({ id: f.id, url: f.file_url, name: f.file_name, mime: f.mime_type, createdAt: f.created_at });
+      list.push({ id: f.id, url: f.file_url, name: f.file_name, mime: f.mime_type, createdAt: f.created_at, stage: f.photo_stage ?? null });
       photosById.set(f.client_id, list);
+    }
+    // Before photos first, then After, then untagged (each group oldest first)
+    for (const list of photosById.values()) {
+      list.sort((a, b) => (a.stage ? STAGE_ORDER[a.stage] : 2) - (b.stage ? STAGE_ORDER[b.stage] : 2) || a.createdAt.localeCompare(b.createdAt));
     }
 
     return clients.map((c) => {
@@ -177,7 +217,8 @@ export const installationMapAPI = {
         lat: loc?.lat != null ? Number(loc.lat) : null,
         lng: loc?.lng != null ? Number(loc.lng) : null,
         locationStatus: loc ? loc.status : "pending",
-        approximate: typeof loc?.source === "string" && loc.source.startsWith("approx"),
+        locationSource: loc?.source ?? null,
+        approximate: loc?.source === "street2",
         addr,
       };
     });

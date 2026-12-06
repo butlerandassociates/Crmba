@@ -1,11 +1,22 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ChevronLeft, ChevronRight, ImageOff, Loader2, MapPin, MapPinOff, Maximize2, SlidersHorizontal, X, Map as MapIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Crosshair, Download, ImageOff, Loader2, MapPin, MapPinOff, Maximize2, SlidersHorizontal, X, Map as MapIcon } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { installationMapAPI, type MapJob, type MapPhoto } from "@/app/api/installation-map";
+import { downloadUrl, installationMapAPI, type MapJob, type MapPhoto } from "@/app/api/installation-map";
+
+function StageTag({ stage, className = "" }: { stage: MapPhoto["stage"]; className?: string }) {
+  if (!stage) return null;
+  return (
+    <span className={`rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white ${stage === "after" ? "bg-green-700/90" : "bg-neutral-900/85"} ${className}`}>
+      {stage}
+    </span>
+  );
+}
 import { thumbUrl, viewUrl } from "../site-photos-card";
+import { ClientQuickView } from "../client-quick-view";
 
 // Installation Map on the Completed tab (Jonathan, Dec 4 2026, Slack "Completed Tab - Map", Figma "Installation-Map"):
 // a pin for every completed job; clicking one shows address, scope of work, completed date, job $ and a scroll-through
@@ -20,7 +31,8 @@ const localDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
 
 const ALL = "__all__";
 
-export function InstallationMapView({ clients }: { clients: any[] }) {
+/** canEdit: admins can place / correct pins by hand (client_locations is admin-write only) */
+export function InstallationMapView({ clients, canEdit = false }: { clients: any[]; canEdit?: boolean }) {
   const [jobs, setJobs] = useState<MapJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [locating, setLocating] = useState(false);
@@ -34,6 +46,8 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ jobId: string; index: number } | null>(null);
   const [showUnplaced, setShowUnplaced] = useState(false);
+  // "View client profile" opens the same quick view as the Pipeline board (Jonathan, Dec 6 2026)
+  const [quickClientId, setQuickClientId] = useState<string | null>(null);
 
   const clientKey = clients.map((c) => c.id).join(",");
   const clientsRef = useRef(clients);
@@ -58,13 +72,15 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
   const unmounted = useRef(false);
   useEffect(() => () => { unmounted.current = true; }, []);
 
-  // Place new/changed addresses: first the server-side Census lookup (batches), then anything still unplaced is looked
-  // up from this browser (see installationMapAPI.locateInBrowser). Runs once per map visit.
+  // Place new/changed addresses: first the server-side Census lookup (batches), then anything the Census couldn't place
+  // is looked up from this browser (see installationMapAPI.locateInBrowser). Runs once per map visit.
+  // Positions saved before matches were verified (source not ending in "2") are looked up again once.
   const locateRan = useRef(false);
   useEffect(() => {
     if (loading || locateRan.current) return;
-    const unplaced = (list: MapJob[]) => list.filter((j) => (j.locationStatus === "pending" || j.locationStatus === "not_found") && j.street);
-    if (unplaced(jobs).length === 0) return;
+    const needsServer = (j: MapJob) => !!j.street && j.locationStatus !== "manual" && !/2$/.test(j.locationSource ?? "");
+    const needsBrowser = (j: MapJob) => !!j.street && (j.locationStatus === "pending" || (j.locationStatus === "not_found" && j.locationSource === "none2"));
+    if (!jobs.some((j) => needsServer(j) || needsBrowser(j))) return;
     locateRan.current = true;
     (async () => {
       setLocating(true);
@@ -76,19 +92,41 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
           latest = (await load()) ?? latest;
           if (res.remaining <= 0 || res.looked_up === 0) break;
         }
-        for (const job of unplaced(latest)) {
+        for (const job of latest.filter(needsBrowser)) {
           if (unmounted.current) return;
           const hit = await installationMapAPI.locateInBrowser(job);
-          if (!hit || unmounted.current) continue;
-          setJobs((list) => list.map((j) => j.clientId === job.clientId
-            ? { ...j, lat: hit.pos.lat, lng: hit.pos.lng, locationStatus: "ok", approximate: hit.source.startsWith("approx") }
-            : j));
+          if (unmounted.current) return;
+          setJobs((list) => list.map((j) => j.clientId !== job.clientId ? j
+            : hit
+              ? { ...j, lat: hit.pos.lat, lng: hit.pos.lng, locationStatus: "ok", locationSource: hit.source, approximate: hit.source === "street2" }
+              : { ...j, locationStatus: "not_found", locationSource: "tried2" }));
         }
       } finally {
         if (!unmounted.current) setLocating(false);
       }
     })();
   }, [loading, jobs, load]);
+
+  // Admin: place or correct a pin by hand (click the exact spot on the map)
+  const [placing, setPlacing] = useState<MapJob | null>(null);
+  const [savingPin, setSavingPin] = useState(false);
+  const placePin = useCallback(async (pos: { lat: number; lng: number }) => {
+    if (!placing || savingPin) return;
+    setSavingPin(true);
+    try {
+      await installationMapAPI.saveManual(placing, pos);
+      setJobs((list) => list.map((j) => j.clientId === placing.clientId
+        ? { ...j, lat: pos.lat, lng: pos.lng, locationStatus: "manual", locationSource: "manual", approximate: false }
+        : j));
+      setSelectedId(placing.clientId);
+      setPlacing(null);
+      toast.success("Pin saved");
+    } catch (e: any) {
+      toast.error(e.message || "Could not save the pin.");
+    } finally {
+      setSavingPin(false);
+    }
+  }, [placing, savingPin]);
 
   const scopeOptions = useMemo(() => [...new Set(jobs.flatMap((j) => j.scopes))].sort(), [jobs]);
 
@@ -174,12 +212,24 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
       {showUnplaced && unplacedFinal.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-xs font-semibold text-amber-900">These jobs couldn't be placed on the map</p>
-          <p className="mb-2 text-xs text-amber-800">The address is missing or couldn't be found. Fixing the address on the client page will place it next time the map opens.</p>
+          <p className="mb-2 text-xs text-amber-800">
+            The address is missing or isn't on public maps yet (new streets).{" "}
+            {canEdit ? "Use Place on map to drop the pin on the exact spot, or fix the address on the client page." : "Fixing the address on the client page will place it next time the map opens."}
+          </p>
           <ul className="space-y-1">
             {unplacedFinal.map((j) => (
               <li key={j.clientId} className="flex flex-wrap items-center gap-x-2 text-xs">
                 <Link to={`/clients/${j.clientId}`} className="font-medium text-amber-900 no-underline hover:text-amber-950">{j.name}</Link>
                 <span className="text-amber-800">{[j.street, j.cityLine].filter(Boolean).join(", ") || "No address"}</span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => { setPlacing(j); setShowUnplaced(false); setSelectedId(null); }}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-purple-700 hover:bg-purple-50"
+                  >
+                    <Crosshair className="h-3 w-3" /> Place on map
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -243,8 +293,20 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
 
         <div className="relative isolate h-[480px] overflow-hidden bg-muted lg:h-[620px]">
           <Suspense fallback={<div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}>
-            <LeafletMap jobs={placed} selectedId={selectedId} onSelect={setSelectedId} />
+            <LeafletMap jobs={placed} selectedId={selectedId} onSelect={placing ? () => {} : setSelectedId} onMapClick={placing ? placePin : null} />
           </Suspense>
+
+          {placing && (
+            <div className="absolute inset-x-3 top-3 z-[1100] mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-white/95 px-4 py-3 shadow-lg sm:left-14">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Click the exact spot for {placing.name}</p>
+                <p className="truncate text-xs text-muted-foreground">{[placing.street, placing.cityLine].filter(Boolean).join(", ") || "No address"} · zoom in close first</p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setPlacing(null)} disabled={savingPin} className="min-w-[80px]">
+                <span className="flex items-center gap-2">{savingPin ? <><Loader2 className="h-4 w-4 animate-spin" />Saving</> : <>Cancel</>}</span>
+              </Button>
+            </div>
+          )}
 
           {placed.length === 0 && !locating && (
             <div className="pointer-events-none absolute inset-0 z-[900] flex items-center justify-center p-4">
@@ -267,15 +329,22 @@ export function InstallationMapView({ clients }: { clients: any[] }) {
             </span>
           </div>
 
-          {selected && (
+          {selected && !placing && (
             <JobCard
               job={selected}
+              onAdjust={canEdit ? () => { setPlacing(selected); setSelectedId(null); } : undefined}
+              onViewProfile={() => setQuickClientId(selected.clientId)}
               onClose={() => setSelectedId(null)}
               onOpenPhoto={(index) => setLightbox({ jobId: selected.clientId, index })}
             />
           )}
         </div>
       </div>
+
+      <ClientQuickView
+        client={quickClientId ? clients.find((c) => c.id === quickClientId) ?? null : null}
+        onClose={() => setQuickClientId(null)}
+      />
 
       {lightbox && lightboxJob && lightboxJob.photos.length > 0 && (
         <Lightbox
@@ -311,7 +380,9 @@ function PhotoThumb({ photo, className }: { photo: MapPhoto; className: string }
   );
 }
 
-function JobCard({ job, onClose, onOpenPhoto }: { job: MapJob; onClose: () => void; onOpenPhoto: (index: number) => void }) {
+function JobCard({ job, onClose, onOpenPhoto, onAdjust, onViewProfile }: {
+  job: MapJob; onClose: () => void; onOpenPhoto: (index: number) => void; onAdjust?: () => void; onViewProfile: () => void;
+}) {
   const [photoIndex, setPhotoIndex] = useState(0);
   const stripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -333,7 +404,12 @@ function JobCard({ job, onClose, onOpenPhoto }: { job: MapJob; onClose: () => vo
         <div className="min-w-0">
           <h3 className="truncate font-semibold">{job.name}</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">{address || "No address"}</p>
-          {job.approximate && <p className="mt-0.5 text-[11px] font-medium text-amber-700">Approximate location: new street not on the map yet</p>}
+          {job.approximate && <p className="mt-0.5 text-[11px] font-medium text-amber-700">Placed on the street: this house isn't on public maps yet</p>}
+          {onAdjust && (
+            <button type="button" onClick={onAdjust} className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-purple-700 hover:text-purple-900">
+              <Crosshair className="h-3 w-3" /> {job.approximate ? "Place exact spot" : "Adjust pin"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -372,6 +448,7 @@ function JobCard({ job, onClose, onOpenPhoto }: { job: MapJob; onClose: () => vo
                 aria-label={`Open photo ${i + 1} of ${job.photos.length}`}
               >
                 <PhotoThumb photo={p} className="h-28 w-full sm:h-32" />
+                <StageTag stage={p.stage} className="absolute bottom-2 left-2" />
                 <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-xs font-semibold text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100">
                   <Maximize2 className="mr-1.5 h-4 w-4" /> Expand
                 </span>
@@ -399,13 +476,14 @@ function JobCard({ job, onClose, onOpenPhoto }: { job: MapJob; onClose: () => vo
         </div>
       )}
 
-      <Link
-        to={`/clients/${job.clientId}`}
-        className="mt-3 flex w-full items-center justify-between rounded-xl bg-purple-50 px-4 py-2.5 text-sm font-semibold text-foreground no-underline transition hover:bg-purple-100"
+      <button
+        type="button"
+        onClick={onViewProfile}
+        className="mt-3 flex w-full items-center justify-between rounded-xl bg-purple-50 px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-purple-100"
       >
         View client profile
         <ChevronRight className="h-4 w-4" />
-      </Link>
+      </button>
     </div>
   );
 }
@@ -458,7 +536,17 @@ function Lightbox({ job, index, onIndex, onClose }: { job: MapJob; index: number
       <figure className="relative z-10 w-full max-w-5xl">
         <div className="relative flex min-h-[40vh] items-center justify-center">
           <LightboxImage key={photo.id} photo={photo} />
-          <span className="absolute left-3 top-3 rounded-full bg-black/70 px-3 py-1.5 text-xs font-bold text-white">{index + 1} / {n}</span>
+          <span className="absolute left-3 top-3 flex items-center gap-2">
+            <span className="rounded-full bg-black/70 px-3 py-1.5 text-xs font-bold text-white">{index + 1} / {n}</span>
+            <StageTag stage={photo.stage} />
+          </span>
+          <a
+            href={downloadUrl(photo)}
+            download={photo.name}
+            className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs font-semibold text-foreground no-underline shadow hover:bg-white"
+          >
+            <Download className="h-3.5 w-3.5" /> Download
+          </a>
           {n > 1 && (
             <>
               <button type="button" onClick={prev} className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 p-3 text-foreground shadow-lg hover:bg-white" aria-label="Previous photo">
@@ -480,10 +568,11 @@ function Lightbox({ job, index, onIndex, onClose }: { job: MapJob; index: number
                 key={p.id}
                 type="button"
                 onClick={() => onIndex(i)}
-                className={`shrink-0 overflow-hidden rounded-lg border-2 transition ${i === index ? "border-white opacity-100" : "border-transparent opacity-50 hover:opacity-80"}`}
+                className={`relative shrink-0 overflow-hidden rounded-lg border-2 transition ${i === index ? "border-white opacity-100" : "border-transparent opacity-50 hover:opacity-80"}`}
                 aria-label={`View photo ${i + 1}`}
               >
                 <PhotoThumb photo={p} className="h-14 w-24" />
+                {p.stage && <span className="absolute bottom-0.5 left-1 text-[8px] font-bold uppercase text-white drop-shadow">{p.stage}</span>}
               </button>
             ))}
           </div>

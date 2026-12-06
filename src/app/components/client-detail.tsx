@@ -3713,7 +3713,20 @@ export function ClientDetail() {
       {id && <ClientPortalActivity clientId={id} />}
 
       {/* ── Job site photos — thumbnail gallery (Jonathan, Nov 11 2026) ── */}
-      <SitePhotosCard files={photos} onPreview={(f) => setPreviewFile(f)} />
+      <SitePhotosCard
+        files={photos}
+        onPreview={(f) => setPreviewFile(f)}
+        onStageChange={async (fileId, stage) => {
+          const prev = photos;
+          setPhotos((ps) => ps.map((p) => (p.id === fileId ? { ...p, photo_stage: stage } : p)));
+          try {
+            await filesAPI.update(fileId, { photo_stage: stage });
+          } catch (e: any) {
+            setPhotos(prev);
+            toast.error(/photo_stage/.test(e.message ?? "") ? "Before/After tags need migration 141 first." : (e.message || "Could not save the tag."));
+          }
+        }}
+      />
 
       {/* ── Notes & Files + Activity Log ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

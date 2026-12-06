@@ -14,7 +14,11 @@ type Props = {
   /** the client's files (client_files rows, newest first) */
   files: any[];
   onPreview: (f: { url: string; name: string }) => void;
+  /** tag a photo Before / After (Jonathan, Dec 6 2026); null clears it. Omit to hide the tag buttons. */
+  onStageChange?: (fileId: string, stage: "before" | "after" | null) => void;
 };
+
+type Stage = "before" | "after" | null;
 
 // Site photos are full-size phone pictures (4000+ px, 5-7 MB each). The grid asks Supabase Storage for a small
 // square copy (~20 KB) and only the full-size viewer loads the original; if resizing isn't available for a file it
@@ -32,7 +36,16 @@ export const viewUrl = (f: any) =>
 
 const isImage = (f: any) => f.mime_type?.startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(f.file_url ?? "");
 
-function Tile({ file, onPreview }: { file: any; onPreview: Props["onPreview"] }) {
+function StageBadge({ stage }: { stage: Stage }) {
+  if (!stage) return null;
+  return (
+    <span className={`pointer-events-none absolute bottom-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white ${stage === "after" ? "bg-green-700/90" : "bg-neutral-900/85"}`}>
+      {stage}
+    </span>
+  );
+}
+
+function Tile({ file, onPreview, onStageChange }: { file: any; onPreview: Props["onPreview"]; onStageChange?: Props["onStageChange"] }) {
   const [stage, setStage] = useState<"thumb" | "original" | "broken">("thumb");
   const broken = stage === "broken";
   const name = file.file_name ?? file.file_url?.split("/").pop() ?? "photo";
@@ -54,7 +67,7 @@ function Tile({ file, onPreview }: { file: any; onPreview: Props["onPreview"] })
         <button
           type="button"
           onClick={() => onPreview({ url: viewUrl(file), name })}
-          className="block aspect-square w-full overflow-hidden rounded-lg border bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative block aspect-square w-full overflow-hidden rounded-lg border bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={`View photo ${name}`}
         >
           <img
@@ -65,14 +78,37 @@ function Tile({ file, onPreview }: { file: any; onPreview: Props["onPreview"] })
             onError={() => setStage(stage === "thumb" ? "original" : "broken")}
             className="h-full w-full object-cover transition-transform duration-200 hover:scale-105"
           />
+          <StageBadge stage={file.photo_stage ?? null} />
         </button>
       )}
       <p className="mt-1 truncate text-[11px] text-muted-foreground">{date}{who}</p>
+      {onStageChange && (
+        <div className="mt-1 grid grid-cols-2 gap-1" role="group" aria-label={`Tag ${name}`}>
+          {(["before", "after"] as const).map((st) => {
+            const on = file.photo_stage === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onStageChange(file.id, on ? null : st)}
+                className={`rounded-md border px-1 py-0.5 text-[10px] font-semibold capitalize transition ${
+                  on
+                    ? st === "after" ? "border-green-700 bg-green-700 text-white" : "border-neutral-900 bg-neutral-900 text-white"
+                    : "border-border text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                {st}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-export function SitePhotosCard({ files, onPreview }: Props) {
+export function SitePhotosCard({ files, onPreview, onStageChange }: Props) {
   const [showAll, setShowAll] = useState(false);
   const photos = files.filter((f) => f.file_type === "photo" && isImage(f));
   if (photos.length === 0) return null;
@@ -89,7 +125,7 @@ export function SitePhotosCard({ files, onPreview }: Props) {
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-          {visible.map((f) => <Tile key={f.id} file={f} onPreview={onPreview} />)}
+          {visible.map((f) => <Tile key={f.id} file={f} onPreview={onPreview} onStageChange={onStageChange} />)}
         </div>
         {photos.length > FIRST_BATCH && (
           <div className="mt-4 flex justify-center">

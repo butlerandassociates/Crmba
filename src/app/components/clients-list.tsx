@@ -1259,7 +1259,7 @@ export function ClientsList() {
           )}
           {showMap ? (
             <Suspense fallback={<div className="flex min-h-[420px] items-center justify-center rounded-xl border bg-card"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}>
-              <InstallationMapView clients={filterClients(stageClients)} />
+              <InstallationMapView clients={filterClients(stageClients)} canEdit={role === "admin"} />
             </Suspense>
           ) : (
             <ClientTable list={stageClients} stage={stageFilter} />

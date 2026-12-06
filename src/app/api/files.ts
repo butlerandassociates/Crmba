@@ -50,8 +50,8 @@ export const filesAPI = {
     return data;
   },
 
-  /** Rename a file and/or change its type (the stored file itself is untouched) */
-  update: async (id: string, patch: { file_name?: string; file_type?: string }) => {
+  /** Rename a file, change its type, or tag a photo Before/After (the stored file itself is untouched) */
+  update: async (id: string, patch: { file_name?: string; file_type?: string; photo_stage?: "before" | "after" | null }) => {
     const { data, error } = await supabase
       .from("client_files")
       .update(patch)

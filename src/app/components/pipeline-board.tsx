@@ -1,22 +1,13 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router";
-import { ExternalLink, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
+import { ClientQuickView } from "./client-quick-view";
 import { useRealtimeRefetch } from "../hooks/useRealtimeRefetch";
 import { supabase } from "@/lib/supabase";
 import { formatCurrency } from "@/app/utils/format";
 import { pickJobEstimate } from "@/app/utils/financials";
-import { clientRecipientEmails } from "@/app/utils/client-emails";
 
 // Pipeline board (Jonathan, Nov 2026): every stage lists its clients as cards — name, proposal name, amount, lead
 // source, status, days in stage — and a click opens a quick view with an "Open client page" button and shortcuts to
@@ -36,7 +27,6 @@ const clientDisplayName = (c: any) =>
   `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || c.company || c.email || "—";
 const money0 = (v: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(v);
 const dateOnly = (d: string) => new Date(d.includes("T") ? d : `${d}T00:00:00`);
-const shortDate = (d?: string | null) => (d ? dateOnly(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "TBD");
 const daysLabel = (d: number | null) => (d === null ? "" : d === 0 ? "Today" : d === 1 ? "1 day" : `${d} days`);
 
 const TAG_GRAY  = "bg-gray-100 text-gray-700 border-gray-200";
@@ -129,8 +119,6 @@ export function PipelineBoard({ clients, clientValue = defaultClientValue }: Pro
     return est?.title || c.company || [c.city, c.state].filter(Boolean).join(", ") || "";
   };
 
-  const quickStage = quickView ? (quickView.status ?? "").charAt(0).toUpperCase() + (quickView.status ?? "").slice(1) : "";
-
   const selectedStage = STAGES.find((st) => st.label === selected) ?? null;
   const selectedList = selectedStage ? clients.filter((c) => (c.status ?? "").toLowerCase() === selectedStage.status) : [];
 
@@ -209,123 +197,12 @@ export function PipelineBoard({ clients, clientValue = defaultClientValue }: Pro
       )}
 
       {/* Quick view — open the full client page, or jump straight to a proposal */}
-      <Dialog open={!!quickView} onOpenChange={(open) => { if (!open) setQuickView(null); }}>
-        <DialogContent className="sm:max-w-xl">
-          {quickView && (() => {
-            const recipients = clientRecipientEmails(quickView);
-            const proposals = clientEstimates(quickView.id);
-            const days = daysLabel(daysInStage(quickView));
-            const address = [quickView.address, [quickView.city, quickView.state].filter(Boolean).join(", "), quickView.zip].filter(Boolean).join(" · ");
-            return (
-              <>
-                <DialogHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
-                    <div className="min-w-0">
-                      <DialogTitle className="break-words">{clientDisplayName(quickView)}</DialogTitle>
-                      <DialogDescription className="mt-1">
-                        {[quickStage, days && `${days} in stage`, quickView.lead_source?.name && `Lead source: ${quickView.lead_source.name}`].filter(Boolean).join(" · ")}
-                      </DialogDescription>
-                    </div>
-                    <Button asChild size="sm" className="shrink-0">
-                      <Link to={`/clients/${quickView.id}`} onClick={() => setQuickView(null)}>
-                        <ExternalLink className="mr-1.5 h-4 w-4" />
-                        Open client page
-                      </Link>
-                    </Button>
-                  </div>
-                </DialogHeader>
-                <DialogBody className="space-y-5">
-                  <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
-                    <div className="min-w-0">
-                      <dt className="text-xs text-muted-foreground">Phone</dt>
-                      <dd className="break-words">{quickView.phone || "—"}</dd>
-                    </div>
-                    <div className="min-w-0">
-                      <dt className="text-xs text-muted-foreground">Email</dt>
-                      <dd className="break-all">{recipients.length ? recipients.join(", ") : "—"}</dd>
-                    </div>
-                    <div className="min-w-0 sm:col-span-2">
-                      <dt className="text-xs text-muted-foreground">Address</dt>
-                      <dd className="break-words">{address || "—"}</dd>
-                    </div>
-                  </dl>
-
-                  {/* Project overview (Jonathan, Nov 7 2026): projected GP, assigned foreman, start - end date. Only once a project exists. */}
-                  {(quickView.projects?.length ?? 0) > 0 && (
-                    <div>
-                      <p className="mb-2 text-xs text-muted-foreground">Project</p>
-                      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
-                        <div className="min-w-0">
-                          <dt className="text-xs text-muted-foreground">Projected GP</dt>
-                          <dd className="break-words">
-                            {quickView.project_gross_profit != null ? money0(quickView.project_gross_profit) : "—"}
-                            {quickView.project_gross_profit != null && quickView.project_profit_margin != null && (
-                              <span className="text-muted-foreground"> ({Number(quickView.project_profit_margin).toFixed(1)}%)</span>
-                            )}
-                          </dd>
-                        </div>
-                        <div className="min-w-0">
-                          <dt className="text-xs text-muted-foreground">Crew foreman</dt>
-                          <dd className="break-words">{quickView.foremanName || "Not assigned"}</dd>
-                        </div>
-                        <div className="min-w-0 sm:col-span-2">
-                          <dt className="text-xs text-muted-foreground">Start – end date</dt>
-                          <dd className="break-words">
-                            {quickView.project_start_date || quickView.project_end_date
-                              ? `${shortDate(quickView.project_start_date)} – ${shortDate(quickView.project_end_date)}`
-                              : "Not scheduled"}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-                  )}
-
-                  <div>
-                    <p className="mb-2 text-xs text-muted-foreground">Proposals</p>
-                    {proposals.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No proposals yet.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {proposals.map((p) => (
-                          <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
-                            <div className="min-w-0">
-                              <p className="break-words text-sm font-medium">{p.title || "Proposal"}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {money0(p.total ?? 0)} · {String(p.status ?? "").charAt(0).toUpperCase() + String(p.status ?? "").slice(1)}
-                                {p.sent_at ? ` · ${new Date(p.sent_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 gap-2">
-                              {["sent", "opened", "accepted", "declined"].includes(p.status) && (
-                                <Button asChild variant="outline" size="sm">
-                                  <a href={`/p/${p.id}`} target="_blank" rel="noreferrer">View</a>
-                                </Button>
-                              )}
-                              <Button asChild variant="outline" size="sm">
-                                <Link to={`/proposals/${p.id}`} onClick={() => setQuickView(null)}>Edit proposal</Link>
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button asChild variant="outline" size="sm">
-                        <Link to={`/clients/${quickView.id}/create-proposal`} onClick={() => setQuickView(null)}>New proposal</Link>
-                      </Button>
-                      {(quickView.projects?.length ?? 0) > 0 && (
-                        <Button asChild variant="outline" size="sm">
-                          <Link to={`/clients/${quickView.id}#site-photos`} onClick={() => setQuickView(null)}>Job site photos</Link>
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </DialogBody>
-              </>
-            );
-          })()}
-        </DialogContent>
-      </Dialog>
+      <ClientQuickView
+        client={quickView}
+        onClose={() => setQuickView(null)}
+        proposals={quickView ? clientEstimates(quickView.id) : []}
+        daysInStage={quickView ? daysLabel(daysInStage(quickView)) : ""}
+      />
     </>
   );
 }
