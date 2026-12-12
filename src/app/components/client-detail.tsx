@@ -5,7 +5,7 @@ import { parseEmailList, invalidEmails } from "@/app/utils/client-emails";
 
 // Revenue base for job-level GP / GP%: contract value minus sales tax (Jonathan, Oct 14 2026).
 const gpRevenueOf = (d: any, project: any): number => computeProjectedFinancials(d, project).revenue;
-import { supabase } from "@/lib/supabase";
+import { supabase, staffAuthHeader } from "@/lib/supabase";
 import { projectId, publicAnonKey } from "utils/supabase/info";
 import { useState, useEffect, useRef } from "react";
 import html2canvas from "html2canvas";
@@ -553,7 +553,7 @@ export function ClientDetail() {
     try {
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/status/${client.docusign_envelope_id}`,
-        { headers: { Authorization: `Bearer ${publicAnonKey}` } }
+        { headers: { Authorization: await staffAuthHeader() } }
       );
       if (!response.ok) return;
       const data = await response.json();
@@ -604,7 +604,7 @@ export function ClientDetail() {
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/get-sender-view`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+          headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
           body: JSON.stringify({
             envelopeId: client.docusign_envelope_id,
             returnUrl: `${window.location.origin}/clients/${client.id}?docusign=sent`,
@@ -631,7 +631,7 @@ export function ClientDetail() {
     try {
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/status/${client.cert_docusign_envelope_id}`,
-        { headers: { Authorization: `Bearer ${publicAnonKey}` } }
+        { headers: { Authorization: await staffAuthHeader() } }
       );
       if (!response.ok) return;
       const data = await response.json();
@@ -682,7 +682,7 @@ export function ClientDetail() {
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/get-sender-view`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+          headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
           body: JSON.stringify({
             envelopeId: client.cert_docusign_envelope_id,
             returnUrl: `${window.location.origin}/clients/${client.id}?certdocusign=sent`,
@@ -709,7 +709,7 @@ export function ClientDetail() {
     try {
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/status/${client.sub_docusign_envelope_id}`,
-        { headers: { Authorization: `Bearer ${publicAnonKey}` } }
+        { headers: { Authorization: await staffAuthHeader() } }
       );
       if (!response.ok) return;
       const data = await response.json();
@@ -759,7 +759,7 @@ export function ClientDetail() {
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/get-sender-view`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+          headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
           body: JSON.stringify({
             envelopeId: client.sub_docusign_envelope_id,
             returnUrl: `${window.location.origin}/clients/${client.id}?subdocusign=sent`,
@@ -2820,7 +2820,7 @@ export function ClientDetail() {
                 clientSalesRepCommissionRate: clientSalesRep?.commission_rate ?? null,
               });
               // commission figures all come from calcJobCommissionOwed (financials.ts) — one formula for every screen
-              const commission = calcJobCommissionOwed({ role: "pm", ratePct: pmLiveRate, liveGP: grossProfit, override: clientProjects[0]?.commission_override_total ?? null });
+              const commission = pmProfileId ? calcJobCommissionOwed({ role: "pm", ratePct: pmLiveRate, liveGP: grossProfit, override: clientProjects[0]?.commission_override_total ?? null }) : 0;
               // Sales rep commission on proposal subtotal (pre-BAD/tax), not GP — per Jonathan Aug 12
               const proposalSubtotalDonut = acceptedProposal?.subtotal ?? totalValue;
               const salesRepCommission = calcJobCommissionOwed({

@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { requireStaff } from "../_shared/auth.ts";
 
 const SENDGRID_API_KEY = Deno.env.get("SENDGRID_API_KEY")!;
 const CRM_URL          = Deno.env.get("CRM_BASE_URL") ?? "https://crm.butlerconstruction.co";
@@ -61,6 +62,10 @@ async function sendEmail(to: string, subject: string, html: string) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  // staff (or another function / cron with the service key) only: see _shared/auth.ts
+  const caller = await requireStaff(req, corsHeaders);
+  if (caller instanceof Response) return caller;
+
 
   try {
     const supabase = createClient(

@@ -18,7 +18,7 @@ import { clientsAPI, productsAPI, activityLogAPI } from "../utils/api";
 import { projectId, publicAnonKey } from "utils/supabase/info";
 import { changeOrdersAPI } from "../api/change-orders";
 import { calcContingencyReserve, calcCoBaselineCarry, calcBadQualifyingDirectCost } from "../utils/financials";
-import { supabase, guessContentType } from "@/lib/supabase";
+import { supabase, guessContentType, staffAuthHeader } from "@/lib/supabase";
 import { useRealtimeRefetch } from "../hooks/useRealtimeRefetch";
 import { toast } from "sonner";
 
@@ -532,7 +532,7 @@ export function ChangeOrderBuilder() {
       // Send portal notification email
       await fetch(`https://${projectId}.supabase.co/functions/v1/send-portal-notification`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "apikey": publicAnonKey },
+        headers: { "Content-Type": "application/json", apikey: publicAnonKey, Authorization: await staffAuthHeader() },
         body: JSON.stringify({
           type: "co_pending",
           client_id: clientId,

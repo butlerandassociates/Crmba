@@ -74,6 +74,17 @@ Deno.serve(async (req) => {
       isRecovery = true;
     }
 
+    // Set the role + permissions on the new profile here instead of trusting the sign-up trigger: since migration 142
+    // the trigger ignores a role in the request unless the account is clearly admin-created, and Supabase may record
+    // invited_at only after the insert the trigger sees. Runs as the service role, so the profile guard allows it.
+    if (!isRecovery && data?.user?.id) {
+      const { error: profileErr } = await supabaseAdmin
+        .from("profiles")
+        .update({ role, permissions: permissions ?? {} })
+        .eq("id", data.user.id);
+      if (profileErr) throw new Error(`Invite created but setting the role failed: ${profileErr.message}`);
+    }
+
     const inviteLink = data.properties.action_link;
     const name = [first_name, last_name].filter(Boolean).join(" ") || email;
 

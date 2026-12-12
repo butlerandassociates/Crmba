@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { requireStaff } from "../_shared/auth.ts";
 
 const TWILIO_ACCOUNT_SID      = Deno.env.get("TWILIO_ACCOUNT_SID");
 const TWILIO_AUTH_TOKEN       = Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -23,6 +24,10 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
+  // staff (or another function / cron with the service key) only: see _shared/auth.ts
+  const caller = await requireStaff(req, corsHeaders);
+  if (caller instanceof Response) return caller;
+
 
   try {
     const {

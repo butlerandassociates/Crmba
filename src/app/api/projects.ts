@@ -15,9 +15,11 @@ const mapProject = (p: any) => ({
   profitMargin:       Number(p.profit_margin    ?? 0),
   commission:            Number(p.commission                ?? 0),
   commissionRate:        Number(p.commission_rate           ?? 0),
-  pmCommissionRate:      Number(p.project_manager?.commission_rate ?? p.commission_rate ?? 0),
+  // No one assigned = no commission rate. A rate left on the project row after a PM / rep was removed (or never
+  // assigned) used to show a PM commission on jobs without a PM (Jonathan, Dec 10 2026).
+  pmCommissionRate:      p.project_manager_id ? Number(p.project_manager?.commission_rate ?? p.commission_rate ?? 0) : 0,
   salesRepCommission:    Number(p.sales_rep_commission      ?? 0),
-  salesRepCommissionRate:Number(p.sales_rep_commission_rate || p.sales_rep?.commission_rate || 0),
+  salesRepCommissionRate:p.sales_rep_id ? Number(p.sales_rep_commission_rate || p.sales_rep?.commission_rate || 0) : 0,
   clientName: p.client
     ? `${p.client.first_name ?? ""} ${p.client.last_name ?? ""}`.trim() || p.client.company
     : "",

@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { projectId, publicAnonKey } from "utils/supabase/info";
-import { supabase } from "@/lib/supabase";
+import { supabase, staffAuthHeader } from "@/lib/supabase";
 
 interface DocuSignDialogProps {
   open: boolean;
@@ -75,10 +75,11 @@ export function DocuSignDialog({
   useEffect(() => {
     if (open) {
       loadTemplates();
-      fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/test-connection`,
-        { headers: { Authorization: `Bearer ${publicAnonKey}` } }
-      )
+      staffAuthHeader()
+        .then((auth) => fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/test-connection`,
+          { headers: { Authorization: auth } }
+        ))
         .then((r) => r.json())
         .then((d) => setDocusignConnected(d.success === true))
         .catch(() => setDocusignConnected(false));
@@ -101,7 +102,7 @@ export function DocuSignDialog({
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/templates`,
         {
           headers: {
-            Authorization: `Bearer ${publicAnonKey}`,
+            Authorization: await staffAuthHeader(),
           },
         }
       );
@@ -207,7 +208,7 @@ export function DocuSignDialog({
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${publicAnonKey}`,
+            Authorization: await staffAuthHeader(),
           },
           body: JSON.stringify(requestBody),
         }

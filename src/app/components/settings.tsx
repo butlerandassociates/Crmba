@@ -20,6 +20,7 @@ import {
   Database,
 } from "lucide-react";
 import { projectId, publicAnonKey } from "utils/supabase/info";
+import { staffAuthHeader } from "@/lib/supabase";
 import {
   Select,
   SelectContent,
@@ -109,7 +110,7 @@ export function Settings() {
         {
           method: "GET",
           headers: {
-            Authorization: `Bearer ${publicAnonKey}`,
+            Authorization: await staffAuthHeader(),
             "Content-Type": "application/json",
           },
         }

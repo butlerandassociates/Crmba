@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { requireStaff } from "../_shared/auth.ts";
 
 const ALLOWED_ORIGINS = ["https://crm.butlerconstruction.co","https://client.butlerconstruction.co","http://localhost:5173","https://controller.butlerconstruction.co"];
 
@@ -11,6 +12,10 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors(req) });
   }
+  // staff (or another function / cron with the service key) only: see _shared/auth.ts
+  const caller = await requireStaff(req, cors(req), { adminOnly: true });
+  if (caller instanceof Response) return caller;
+
 
   try {
     const supabaseAdmin = createClient(

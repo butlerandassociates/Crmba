@@ -4,6 +4,7 @@ import { logger } from "npm:hono/logger";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as kv from "./kv_store.tsx";
 import * as docusign from "./docusign.tsx";
+import { requireStaff } from "../_shared/auth.ts";
 
 const app = new Hono();
 
@@ -31,6 +32,21 @@ app.use(
 // Health check endpoint
 app.get("/make-server-9d56a30d/health", (c) => {
   return c.json({ status: "ok" });
+});
+
+// Security review (Jonathan, Dec 10 2026): this function is deployed with verify_jwt off, so every route below was open
+// to anyone holding the public anon key. Now only staff (or the service key) get in. Left open: the health check,
+// DocuSign Connect's webhook (DocuSign has no CRM login) and the OAuth redirect (just sends the browser to DocuSign).
+const PUBLIC_PATHS = new Set([
+  "/make-server-9d56a30d/health",
+  "/make-server-9d56a30d/docusign/webhook",
+  "/make-server-9d56a30d/docusign/oauth/authorize",
+]);
+app.use("/make-server-9d56a30d/*", async (c, next) => {
+  if (c.req.method === "OPTIONS" || PUBLIC_PATHS.has(c.req.path)) return next();
+  const caller = await requireStaff(c.req.raw, {});
+  if (caller instanceof Response) return caller;
+  await next();
 });
 
 // ==========================================
@@ -70,50 +86,8 @@ const requireAuth = async (c: any, next: any) => {
 // Authentication Routes
 // ==========================================
 
-/**
- * User signup - creates new auth user
- */
-app.post("/make-server-9d56a30d/auth/signup", async (c) => {
-  try {
-    const body = await c.req.json();
-    const { email, password, name, role } = body;
-    
-    if (!email || !password) {
-      return c.json({ error: "Email and password are required" }, 400);
-    }
-    
-    // Create user with admin privileges (SERVICE_ROLE_KEY)
-    const { data, error } = await supabase.auth.admin.createUser({
-      email,
-      password,
-      user_metadata: { 
-        name: name || email.split("@")[0],
-        role: role || "user"
-      },
-      // Automatically confirm the user's email since an email server hasn't been configured.
-      email_confirm: true
-    });
-    
-    if (error) {
-      console.error("Signup error:", error);
-      return c.json({ error: error.message }, 400);
-    }
-    
-    console.log(`User created successfully: ${email}`);
-    return c.json({ 
-      success: true,
-      user: {
-        id: data.user.id,
-        email: data.user.email,
-        name: data.user.user_metadata.name,
-        role: data.user.user_metadata.role
-      }
-    });
-  } catch (error: any) {
-    console.error("Signup error:", error);
-    return c.json({ error: error.message }, 500);
-  }
-});
+// The old open /auth/signup route (created a confirmed account with any role, no login needed) was removed in the
+// Dec 2026 security review. Staff accounts are created only through the admin-only invite-user function.
 
 /**
  * Get current session - checks if user has an active session

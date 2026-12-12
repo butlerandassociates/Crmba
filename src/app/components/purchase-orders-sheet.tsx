@@ -16,7 +16,7 @@ import { activityLogAPI } from "../api/activity-log";
 import { notificationsAPI } from "../utils/api";
 import { productsAPI } from "../api/products";
 import { usePermissions } from "../hooks/usePermissions";
-import { supabase } from "@/lib/supabase";
+import { supabase, staffAuthHeader } from "@/lib/supabase";
 import { toast } from "sonner";
 
 const projectId  = (import.meta as any).env?.VITE_SUPABASE_PROJECT_ID  ?? "yohhdvwifjgarnaxrbev";
@@ -295,7 +295,7 @@ export function PurchaseOrdersSheet({ open, onOpenChange, client, project, onSav
         const html = buildPoEmailHtml();
         await fetch(`https://${projectId}.supabase.co/functions/v1/send-email`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+          headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
           body: JSON.stringify({
             to: selectedSupplier.email,
             subject: selectedPo?.status !== "draft"
@@ -390,7 +390,7 @@ export function PurchaseOrdersSheet({ open, onOpenChange, client, project, onSav
       await purchaseOrdersAPI.update(selectedPo.id, { status: "sent" });
       await fetch(`https://${projectId}.supabase.co/functions/v1/send-email`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+        headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
         body: JSON.stringify({ to: supplierEmail, subject: "Purchase Order from Butler & Associates Construction", html, from_name: "Butler & Associates Construction", cc: buildCcList(ccList) }),
       }).catch(() => {});
       setSelectedPo((prev: any) => ({ ...prev, status: "sent" }));
@@ -732,7 +732,7 @@ export function PurchaseOrdersSheet({ open, onOpenChange, client, project, onSav
         const html = buildPoEmailHtml();
         await fetch(`https://${projectId}.supabase.co/functions/v1/send-email`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${publicAnonKey}` },
+          headers: { "Content-Type": "application/json", Authorization: await staffAuthHeader() },
           body: JSON.stringify({
             to: selectedSupplier.email,
             subject: "Purchase Order from Butler & Associates Construction",

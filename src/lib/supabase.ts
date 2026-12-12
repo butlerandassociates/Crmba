@@ -250,3 +250,12 @@ export interface CompanySettings {
   warranty_text: string | null;
   estimate_footer_text: string | null;
 }
+
+/**
+ * "Bearer <the signed-in user's token>" for calling our edge functions with fetch(). The functions only accept staff
+ * logins now (Dec 2026 security review), so never send the public anon key as Authorization.
+ */
+export async function staffAuthHeader(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  return `Bearer ${data.session?.access_token ?? ""}`;
+}

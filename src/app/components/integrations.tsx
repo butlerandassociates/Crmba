@@ -5,7 +5,7 @@ import { FileText, DollarSign, CheckCircle, XCircle, ExternalLink, Loader2, Cale
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { projectId, publicAnonKey } from "utils/supabase/info";
-import { supabase } from "@/lib/supabase";
+import { supabase, staffAuthHeader } from "@/lib/supabase";
 import { useNavigate } from "react-router";
 
 export function Integrations() {
@@ -70,7 +70,7 @@ export function Integrations() {
     try {
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-9d56a30d/docusign/test-connection`,
-        { headers: { Authorization: `Bearer ${publicAnonKey}` } }
+        { headers: { Authorization: await staffAuthHeader() } }
       );
       const data = await response.json();
       setDocusignConnected(data.success === true);
