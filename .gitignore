@@ -71,3 +71,8 @@ _tmp_*
 ob-*.mjs
 *-test.mjs
 playwright-*.mjs
+
+# Live DB schema snapshots (local reference only)
+Crmba-Documents/live-schema.json
+Crmba-Documents/live-functions.json
+Crmba-Documents/*.csv
