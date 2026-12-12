@@ -44,7 +44,7 @@ export function WizardMaterialsManager({ products }: { products: any[] }) {
 
   const load = async () => {
     try { setVariants(await wizardVariantsAPI.getAll()); }
-    catch (e: any) { toast.error(e.message ?? "Failed to load wizard materials."); }
+    catch (e: any) { toast.error(e.message ?? "Failed to load builder materials."); }
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
@@ -130,10 +130,10 @@ export function WizardMaterialsManager({ products }: { products: any[] }) {
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base flex items-center gap-2">
-          <Wand2 className="h-4 w-4" /> Wizard Materials
+          <Wand2 className="h-4 w-4" /> Builder Materials
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Material options shown in the estimate wizards. Selecting a block auto-applies its matching cap. Prices are <span className="font-medium">pre-markup</span> unit cost.
+          Material options shown in the estimate builders. Selecting a block auto-applies its matching cap. Prices are <span className="font-medium">pre-markup</span> unit cost.
         </p>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -245,7 +245,7 @@ export function WizardMaterialsManager({ products }: { products: any[] }) {
                       {productNames.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  <p className="text-[11px] text-muted-foreground">Auto-selected when this block is chosen in the wizard.</p>
+                  <p className="text-[11px] text-muted-foreground">Auto-selected when this block is chosen in the builder.</p>
                 </div>
                 <div className="grid gap-1.5">
                   <Label>Cap Unit Cost (pre-markup)</Label>
@@ -256,7 +256,7 @@ export function WizardMaterialsManager({ products }: { products: any[] }) {
 
             <label className="flex items-center gap-2 cursor-pointer">
               <Checkbox checked={form.is_default} onCheckedChange={(c) => setForm((f) => ({ ...f, is_default: !!c }))} />
-              <span className="text-sm">Set as default (pre-selected in the wizard)</span>
+              <span className="text-sm">Set as default (pre-selected in the builder)</span>
             </label>
           </div>
           <DialogFooter>

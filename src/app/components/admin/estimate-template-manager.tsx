@@ -476,7 +476,7 @@ export function EstimateTemplateManager() {
           <div>
             <h1 className="text-2xl font-bold">Estimate Templates</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Build estimate wizards — questions, choices, and automatic calculations
+              Set up the proposal builders — questions, choices, and automatic calculations
             </p>
           </div>
         </div>
@@ -670,7 +670,7 @@ export function EstimateTemplateManager() {
                   </Select>
                   {editorTouched && editorCategoryErr
                     ? <p className="text-xs text-red-500">{editorCategoryErr}</p>
-                    : <p className="text-xs text-muted-foreground">When a proposal uses this category, this wizard will launch automatically.</p>
+                    : <p className="text-xs text-muted-foreground">When a proposal uses this category, this builder will launch automatically.</p>
                   }
                 </div>
                 <div className="space-y-2">

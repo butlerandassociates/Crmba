@@ -220,7 +220,7 @@ export function ProductManager() {
         );
         if (wizardsToUpdate.length > 0) {
           toast.warning(
-            `"${editingProduct.name}" is connected to: ${wizardsToUpdate.map((w: any) => w.name).join(", ")}. The wizard label will update automatically.`,
+            `"${editingProduct.name}" is connected to: ${wizardsToUpdate.map((w: any) => w.name).join(", ")}. The builder label will update automatically.`,
             { duration: 5000 }
           );
         }
@@ -281,7 +281,7 @@ export function ProductManager() {
       );
       if (usedIn.length > 0) {
         toast.error(
-          `Cannot delete — connected to: ${usedIn.map((w: any) => w.name).join(", ")}. Disconnect from the wizard first.`,
+          `Cannot delete — connected to: ${usedIn.map((w: any) => w.name).join(", ")}. Disconnect from the builder first.`,
           { duration: 6000 }
         );
         return;

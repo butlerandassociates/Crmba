@@ -303,7 +303,15 @@ export function ProposalBuilder() {
     });
   };
 
-  const getWizardType = (cat: string): string => wizardTypeMap[cat] ?? cat;
+  // A section belongs to a builder only if a builder really made it: saved builder answers under a mapped
+  // type, or the section is named exactly after an active builder. A map entry alone (left by renaming a
+  // hand-built section) does not count.
+  const getBuilderType = (cat: string): string | null => {
+    const mapped = wizardTypeMap[cat];
+    if (mapped && wizardInputs[cat] && templates.some((t: any) => t.category === mapped)) return mapped;
+    if (templates.some((t: any) => t.category === cat)) return cat;
+    return null;
+  };
 
   const handleCategorySelect = (category: string) => {
     setSelectedCategory(category);
@@ -319,8 +327,9 @@ export function ProposalBuilder() {
   };
 
   const handleEditSectionWizard = (cat: string) => {
-    const wType = getWizardType(cat);
-    const template = templates.find((t: any) => t.category === wType) ?? templates.find((t: any) => t.category === cat);
+    const wType = getBuilderType(cat);
+    if (!wType) return;
+    const template = templates.find((t: any) => t.category === wType);
     setActiveTemplate(template ?? null);
     setWizardType(wType);
     setWizardTargetCategory(cat);
@@ -350,11 +359,11 @@ export function ProposalBuilder() {
     setLineItems((prev) => prev.map((li) => li.category === oldCat ? { ...li, category: trimmed } : li));
     setSectionOrder((prev) => prev.map((c) => c === oldCat ? trimmed : c));
     setCustomSections((prev) => prev.map((c) => c === oldCat ? trimmed : c));
+    const builderType = getBuilderType(oldCat);
     setWizardTypeMap((prev) => {
       const updated = { ...prev };
-      const type = updated[oldCat] ?? oldCat;
       delete updated[oldCat];
-      if (type !== trimmed) updated[trimmed] = type;
+      if (builderType && builderType !== trimmed) updated[trimmed] = builderType;
       return updated;
     });
     setWizardInputs((prev) => {
@@ -704,7 +713,7 @@ export function ProposalBuilder() {
                         return (
                           <SelectItem key={cat.id} value={cat.name}>
                             {cat.name}
-                            {hasTemplate && <Badge variant="secondary" className="ml-2 text-xs">Wizard</Badge>}
+                            {hasTemplate && <Badge variant="secondary" className="ml-2 text-xs">Builder</Badge>}
                           </SelectItem>
                         );
                       })}
@@ -737,7 +746,7 @@ export function ProposalBuilder() {
                 {selectedCategory && isComplexCategory(selectedCategory) && (
                   <div className="text-sm text-muted-foreground p-3 bg-muted/50 rounded-lg">
                     <Hammer className="h-4 w-4 inline mr-2" />
-                    {wizardType} wizard will guide you through the estimate
+                    The {wizardType} builder will guide you through the estimate
                   </div>
                 )}
 
@@ -901,15 +910,14 @@ export function ProposalBuilder() {
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" size="sm" className="gap-1.5">
-                      <Wand2 className="h-4 w-4" />Add via Wizard
+                      <Wand2 className="h-4 w-4" />Add via Builder
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuLabel><span className="text-xs">Select wizard</span></DropdownMenuLabel>
+                    <DropdownMenuLabel><span className="text-xs">Select builder</span></DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     {templates.map((t: any) => {
-                      const existingCat = Object.keys(wizardTypeMap).find((k) => wizardTypeMap[k] === t.category)
-                        ?? (lineItems.some((li) => li.category === t.category) ? t.category : null);
+                      const existingCat = [...new Set(lineItems.map((li) => li.category))].find((c) => getBuilderType(c) === t.category) ?? null;
                       const targetCat = existingCat ?? t.category;
                       return (
                         <Fragment key={t.id ?? t.category}>
@@ -919,7 +927,7 @@ export function ProposalBuilder() {
                             setEditingWizardCat(existingCat ? targetCat : "");
                             setShowWizard(true);
                           }}>
-                            {existingCat ? `Edit "${targetCat}" in Wizard` : t.category}
+                            {existingCat ? `Edit "${targetCat}" in Builder` : t.category}
                           </DropdownMenuItem>
                           {existingCat && (
                             <DropdownMenuItem onClick={() => { setNewSectionWizardTemplate(t); setNewSectionWizardName(""); setShowNewSectionWizardDialog(true); }}>
@@ -973,7 +981,7 @@ export function ProposalBuilder() {
                       const items = groupedLineItems[category] ?? [];
                       const catIdx = allCats.indexOf(category);
                       const totalCats = allCats.length;
-                      const hasWizard = templates.some((t: any) => t.category === category || t.category === getWizardType(category));
+                      const hasWizard = getBuilderType(category) !== null;
                       return (
                       <Fragment key={category}>
                         {/* Category section header */}
@@ -1019,9 +1027,9 @@ export function ProposalBuilder() {
                                 }}>
                                   <Plus className="h-3.5 w-3.5" />Add Item
                                 </Button>
-                                {templates.some((t: any) => t.category === category || t.category === getWizardType(category)) && (
+                                {hasWizard && (
                                   <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5" onClick={() => handleEditSectionWizard(category)}>
-                                    <Wand2 className="h-3.5 w-3.5" />Edit in Wizard
+                                    <Wand2 className="h-3.5 w-3.5" />Edit in Builder
                                   </Button>
                                 )}
                                 <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5 text-muted-foreground hover:text-destructive" onClick={() => setDeletingCat(category)}>
@@ -1056,7 +1064,7 @@ export function ProposalBuilder() {
                                 </Button>
                                 {hasWizard && (
                                   <Button variant="outline" size="sm" className="h-6 text-xs px-2 gap-1" onClick={() => handleEditSectionWizard(category)}>
-                                    <Wand2 className="h-3 w-3" />Add via Wizard
+                                    <Wand2 className="h-3 w-3" />Add via Builder
                                   </Button>
                                 )}
                               </div>
@@ -1602,7 +1610,7 @@ export function ProposalBuilder() {
           </div>
           <div className="flex justify-end gap-3 px-6 py-4 border-t">
             <Button variant="outline" onClick={() => { setShowNewSectionWizardDialog(false); setNewSectionWizardName(""); }}>Cancel</Button>
-            <Button onClick={handleStartNewSectionWizard} disabled={!newSectionWizardName.trim()}>Open Wizard</Button>
+            <Button onClick={handleStartNewSectionWizard} disabled={!newSectionWizardName.trim()}>Open Builder</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -1861,7 +1869,7 @@ export function ProposalBuilder() {
       <Dialog open={showWizard} onOpenChange={(open) => { setShowWizard(open); if (!open) { setSelectedCategory(""); setActiveTemplate(null); } }}>
         <DialogContent className="max-w-[900px] w-[96vw] md:w-[92vw] h-[92dvh] md:h-[90vh] flex flex-col p-0 gap-0">
           <DialogHeader className="shrink-0 bg-white border-b px-4 py-4 pr-12 md:px-8 md:py-6 rounded-t-lg">
-            <DialogTitle className="text-lg md:text-xl font-bold">{wizardTargetCategory || wizardType} Estimate Wizard</DialogTitle>
+            <DialogTitle className="text-lg md:text-xl font-bold">{wizardTargetCategory || wizardType} — {activeTemplate?.name ?? `${wizardType} Builder`}</DialogTitle>
             <DialogDescription className="text-sm">
               Answer each question below — your estimate items will be calculated automatically.
             </DialogDescription>

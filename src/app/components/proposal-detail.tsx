@@ -538,14 +538,21 @@ export function ProposalDetail() {
     );
   };
 
-  const getWizardType = (cat: string): string => {
-    const map = ((proposal?.wizard_inputs?._wizardTypeMap) ?? {}) as Record<string, string>;
-    return map[cat] ?? cat;
+  // A section belongs to a builder only if a builder really made it: saved builder answers under a mapped
+  // type, or the section is named exactly after an active builder. A map entry alone (left by renaming a
+  // hand-built section) does not count.
+  const getBuilderType = (cat: string): string | null => {
+    const inputs = (proposal?.wizard_inputs ?? {}) as Record<string, any>;
+    const mapped = (inputs._wizardTypeMap ?? {})[cat];
+    if (mapped && inputs[cat] && templates.some((t: any) => t.category === mapped)) return mapped;
+    if (templates.some((t: any) => t.category === cat)) return cat;
+    return null;
   };
 
   const handleWizardEdit = (category: string) => {
-    const wizardType = getWizardType(category);
-    const template = templates.find((t: any) => t.category === wizardType) ?? templates.find((t: any) => t.category === category);
+    const wizardType = getBuilderType(category);
+    if (!wizardType) return;
+    const template = templates.find((t: any) => t.category === wizardType);
     setActiveTemplate(template ?? null);
     setWizardCategory(category);
     setShowWizard(true);
@@ -563,7 +570,7 @@ export function ProposalDetail() {
         .delete()
         .in("id", oldIds);
       if (deleteError) {
-        toast.error("Failed to replace wizard items — please try again.");
+        toast.error("Failed to replace builder items — please try again.");
         return;
       }
     }
@@ -596,7 +603,7 @@ export function ProposalDetail() {
       .insert(newRows)
       .select();
     if (insertError) {
-      toast.error("Failed to save wizard items — please try again.");
+      toast.error("Failed to save builder items — please try again.");
       return;
     }
     // Update local state — remove old, add new
@@ -655,13 +662,14 @@ export function ProposalDetail() {
     const updatedCustomSections = customSections.map((s) => s === oldCat ? trimmed : s);
     setCustomSections(updatedCustomSections);
     const existingMap = ((proposal?.wizard_inputs?._wizardTypeMap) ?? {}) as Record<string, string>;
-    const originalType = existingMap[oldCat] ?? oldCat;
+    const builderType = getBuilderType(oldCat);
     const updatedMap = { ...existingMap };
     delete updatedMap[oldCat];
-    if (originalType !== trimmed) updatedMap[trimmed] = originalType;
+    if (builderType && builderType !== trimmed) updatedMap[trimmed] = builderType;
     const existingInputs = (proposal?.wizard_inputs ?? {}) as Record<string, any>;
-    const oldFormData = existingInputs[oldCat] ?? existingInputs[originalType];
+    const oldFormData = existingInputs[oldCat];
     const updatedInputs: Record<string, any> = { ...existingInputs, _wizardTypeMap: updatedMap, _customSections: updatedCustomSections };
+    delete updatedInputs[oldCat];
     if (oldFormData) updatedInputs[trimmed] = oldFormData;
     await supabase.from("estimate_line_items").update({ category: trimmed }).eq("estimate_id", proposal.id).eq("category", oldCat);
     await supabase.from("estimates").update({ wizard_inputs: updatedInputs }).eq("id", proposal.id);
@@ -767,7 +775,8 @@ export function ProposalDetail() {
     const existingMap = ((proposal?.wizard_inputs?._wizardTypeMap) ?? {}) as Record<string, string>;
     const updatedMap = { ...existingMap };
     delete updatedMap[cat];
-    const updatedInputs = { ...(proposal?.wizard_inputs ?? {}), _wizardTypeMap: updatedMap, _customSections: updatedCustomSections };
+    const updatedInputs: Record<string, any> = { ...(proposal?.wizard_inputs ?? {}), _wizardTypeMap: updatedMap, _customSections: updatedCustomSections };
+    delete updatedInputs[cat];
     await supabase.from("estimates").update({
       subtotal: newSubtotal,
       total: newTotal,
@@ -800,7 +809,7 @@ export function ProposalDetail() {
       sort_order: editLineItems.length + i,
     }));
     const { data: inserted, error: insertError } = await supabase.from("estimate_line_items").insert(newRows).select();
-    if (insertError) { toast.error("Failed to add wizard items — please try again."); return; }
+    if (insertError) { toast.error("Failed to add builder items — please try again."); return; }
     const freshItems = inserted ?? newRows.map((r, i) => ({ ...r, id: `new-${Date.now()}-${i}` }));
     const updatedItems = [...editLineItems, ...freshItems];
     setEditLineItems(updatedItems);
@@ -2450,16 +2459,14 @@ export function ProposalDetail() {
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-1.5">
                     <Wand2 className="h-4 w-4" />
-                    Add via Wizard
+                    Add via Builder
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuLabel><span className="text-xs">Select wizard</span></DropdownMenuLabel>
+                  <DropdownMenuLabel><span className="text-xs">Select builder</span></DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {templates.map((t: any) => {
-                    const wizardTypeMap = ((proposal?.wizard_inputs?._wizardTypeMap) ?? {}) as Record<string, string>;
-                    const existingCat = Object.keys(wizardTypeMap).find((k) => wizardTypeMap[k] === t.category)
-                      ?? (editLineItems.some((li) => li.category === t.category) ? t.category : null);
+                    const existingCat = [...new Set(editLineItems.map((li) => li.category))].find((c) => getBuilderType(c) === t.category) ?? null;
                     const targetCat = existingCat ?? t.category;
                     return (
                       <Fragment key={t.id ?? t.category}>
@@ -2472,7 +2479,7 @@ export function ProposalDetail() {
                             setShowAppendWizard(true);
                           }
                         }}>
-                          {existingCat ? `Edit "${targetCat}" in Wizard` : t.category}
+                          {existingCat ? `Edit "${targetCat}" in Builder` : t.category}
                         </DropdownMenuItem>
                         {existingCat && (
                           <DropdownMenuItem onClick={() => {
@@ -2534,7 +2541,7 @@ export function ProposalDetail() {
                       const allCats = [...new Set([...sectionOrder.filter((c) => groups[c]), ...Object.keys(groups).filter((c) => !sectionOrder.includes(c))])];
                       return allCats.map((cat) => {
                       const groupItems = groups[cat] as any[];
-                      const hasWizard = templates.some((t: any) => t.category === cat || t.category === getWizardType(cat));
+                      const hasWizard = getBuilderType(cat) !== null;
                       const catIdx = allCats.indexOf(cat);
                       return (
                         <Fragment key={cat}>
@@ -2593,7 +2600,7 @@ export function ProposalDetail() {
                                   {hasWizard && !isLocked && (
                                     <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5" onClick={() => handleWizardEdit(cat)}>
                                       <Wand2 className="h-3.5 w-3.5" />
-                                      Edit in Wizard
+                                      Edit in Builder
                                     </Button>
                                   )}
                                   {!isLocked && (
@@ -2616,7 +2623,7 @@ export function ProposalDetail() {
                                   </Button>
                                   {hasWizard && (
                                     <Button variant="outline" size="sm" className="h-6 text-xs px-2 gap-1" onClick={() => handleWizardEdit(cat)}>
-                                      <Wand2 className="h-3 w-3" />Add via Wizard
+                                      <Wand2 className="h-3 w-3" />Add via Builder
                                     </Button>
                                   )}
                                 </div>
@@ -3229,10 +3236,10 @@ export function ProposalDetail() {
           <DialogHeader className="px-4 py-3 pr-12 md:px-6 md:py-4 border-b shrink-0">
             <DialogTitle className="flex items-center gap-2">
               <Wand2 className="h-4 w-4" />
-              Edit {wizardCategory} — Wizard
+              Edit {wizardCategory} — {activeTemplate?.name ?? "Builder"}
             </DialogTitle>
             <DialogDescription>
-              Complete the wizard to replace the existing {wizardCategory} line items
+              Complete the builder to replace the existing {wizardCategory} line items
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -3343,7 +3350,7 @@ export function ProposalDetail() {
           </div>
           <div className="px-6 pb-4 flex gap-2 justify-end">
             <Button variant="outline" size="sm" onClick={() => setShowNewSectionWizardDialog(false)}>Cancel</Button>
-            <Button size="sm" onClick={handleStartNewSectionWizard} disabled={!newSectionWizardName.trim()}>Open Wizard</Button>
+            <Button size="sm" onClick={handleStartNewSectionWizard} disabled={!newSectionWizardName.trim()}>Open Builder</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -3354,10 +3361,10 @@ export function ProposalDetail() {
           <DialogHeader className="px-4 py-3 pr-12 md:px-6 md:py-4 border-b shrink-0">
             <DialogTitle className="flex items-center gap-2">
               <Wand2 className="h-4 w-4" />
-              Add {appendWizardCategory} via Wizard
+              Add {appendWizardCategory} via Builder
             </DialogTitle>
             <DialogDescription>
-              Wizard items will be added to this proposal without removing existing items
+              Builder items will be added to this proposal without removing existing items
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">

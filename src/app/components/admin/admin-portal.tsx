@@ -15,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { Link } from "react-router";
 import { FileText, List, Archive, Loader2, RotateCcw, FileBarChart2, Search, ChevronLeft, ChevronRight, ShieldCheck, Building2, GraduationCap, Activity } from "lucide-react";
 import { Input } from "../ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { supabase } from "@/lib/supabase";
 import { activityLogAPI } from "../../utils/api";
 import { toast } from "sonner";
@@ -26,7 +27,31 @@ function DiscardedClients() {
   const [reviving, setReviving] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [discardedPage, setDiscardedPage] = useState(0);
+  const [reasonFilter, setReasonFilter] = useState("all");
+  const [reasonLabels, setReasonLabels] = useState<string[]>([]);
   const DISCARDED_PAGE_SIZE = 10;
+
+  useEffect(() => {
+    supabase.from("discard_reasons").select("label").then(({ data }) => {
+      setReasonLabels((data ?? []).map((r: any) => String(r.label ?? "").trim()).filter(Boolean));
+    });
+  }, []);
+
+  // Stored reasons are "<reason>" or "<reason> — <note>", typed freely for years ("old.", "Unresponsive."),
+  // so group by the reason text itself: case, spacing and trailing dots ignored; preset labels keep their wording.
+  const normReason = (t: string) => t.toLowerCase().replace(/\s*\/\s*/g, "/").replace(/\s+/g, " ").replace(/[.!,;:\s]+$/, "").trim();
+  const reasonGroup = (reason: string | null | undefined): string => {
+    const text = (reason ?? "").trim();
+    if (!text) return "No reason given";
+    const n = normReason(text);
+    const preset = [...reasonLabels].sort((x, y) => y.length - x.length)
+      .find((l) => { const nl = normReason(l); return n === nl || n.startsWith(`${nl} — `); });
+    if (preset) return preset;
+    if (text.startsWith("Merged into ")) return "Merged into another client";
+    const head = normReason(text.split(" — ")[0]);
+    if (!head) return "No reason given";
+    return head.charAt(0).toUpperCase() + head.slice(1);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -65,7 +90,16 @@ function DiscardedClients() {
 
   if (loading) return <SkeletonList rows={5} />;
 
+  const reasonCounts = new Map<string, number>();
+  for (const c of clients) {
+    const g = reasonGroup(c.discarded_reason);
+    reasonCounts.set(g, (reasonCounts.get(g) ?? 0) + 1);
+  }
+  if (reasonFilter !== "all" && !reasonCounts.has(reasonFilter)) reasonCounts.set(reasonFilter, 0);
+  const reasonOptions = [...reasonCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
   const filtered = clients.filter((c) => {
+    if (reasonFilter !== "all" && reasonGroup(c.discarded_reason) !== reasonFilter) return false;
     const q = search.toLowerCase();
     return (
       `${c.first_name ?? ""} ${c.last_name ?? ""}`.toLowerCase().includes(q) ||
@@ -82,20 +116,33 @@ function DiscardedClients() {
   return (
     <div className="space-y-0">
       <div className="sticky top-[128px] z-10 bg-background/95 backdrop-blur -mx-4 px-4 pt-4 pb-3 border-b">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
           <div>
             <h2 className="font-semibold text-base">Discarded Clients</h2>
             <p className="text-sm text-muted-foreground mt-0.5">Clients removed from the pipeline. Revive them to bring them back to active status.</p>
           </div>
           {clients.length > 0 && (
-            <div className="relative w-64 shrink-0">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by name, email, phone, or address..."
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setDiscardedPage(0); }}
-                className="pl-9"
-              />
+            <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+              <Select value={reasonFilter} onValueChange={(v) => { setReasonFilter(v); setDiscardedPage(0); }}>
+                <SelectTrigger className="h-9 text-xs w-full sm:w-56">
+                  <SelectValue placeholder="All reasons" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All reasons ({clients.length})</SelectItem>
+                  {reasonOptions.map(([label, count]) => (
+                    <SelectItem key={label} value={label}>{label} ({count})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <div className="relative w-full sm:w-80">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search name, phone, address, or reason..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setDiscardedPage(0); }}
+                  className="pl-9"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -112,7 +159,8 @@ function DiscardedClients() {
           {filtered.length === 0 && (
             <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
               <Archive className="h-8 w-8 mb-2 opacity-20" />
-              <p className="text-sm font-medium">No clients match your search</p>
+              <p className="text-sm font-medium">No clients match your filters</p>
+              <p className="text-xs mt-1">Try a different reason or clear the search.</p>
             </div>
           )}
           <div className="space-y-2">
@@ -136,7 +184,7 @@ function DiscardedClients() {
                       </div>
                       {client.email && <p className="text-xs text-muted-foreground mt-0.5">{client.email}</p>}
                       {client.discarded_reason && (
-                        <p className="text-xs text-muted-foreground mt-0.5 italic">"{client.discarded_reason}"</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">Reason: <span className="font-medium text-foreground">{client.discarded_reason}</span></p>
                       )}
                       {client.discarded_at && (
                         <p className="text-xs text-muted-foreground mt-0.5">
