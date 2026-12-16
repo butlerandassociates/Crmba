@@ -10,6 +10,8 @@ import { Checkbox } from "./ui/checkbox";
 import { Plus, Search, Mail, Phone, Loader2, CalendarCheck, Calendar, Users, Trash2, MoveRight, GitMerge, X, Upload, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, TrendingUp, ArrowUp, ArrowDown, ArrowUpDown, PhoneCall, List, Map as MapIcon } from "lucide-react";
 import { SkeletonList } from "./ui/page-loader";
 import { clientsAPI, leadSourcesAPI, pipelineStagesAPI } from "../utils/api";
+import { callReviewsAPI, type CallReview } from "../api/call-reviews";
+import { CallsToReview } from "./calls-to-review";
 import { supabase } from "@/lib/supabase";
 import { usePermissions } from "../hooks/usePermissions";
 import { useAuth } from "../contexts/auth-context";
@@ -55,6 +57,17 @@ export function ClientsList() {
   const [searchTerm, setSearchTerm] = useState("");
   const [completedView, setCompletedView] = useState<"list" | "map">("list");
   const showMap = stageFilter === "completed" && completedView === "map";
+  const [prospectView, setProspectView] = useState<"list" | "calls">("list");
+  const [callReviews, setCallReviews] = useState<CallReview[] | null>(null);
+  const canReviewCalls = stageFilter === "prospect" && ["admin", "sales_rep"].includes(role ?? "");
+  const showCalls = canReviewCalls && prospectView === "calls" && callReviews !== null;
+  const pendingCallers = new Set((callReviews ?? []).filter((c) => c.status === "pending").map((c) => c.phone_digits || c.id)).size;
+  // Stays null (switch hidden, Prospects unchanged) if the list can't be read
+  const loadCallReviews = async () => {
+    try { setCallReviews(await callReviewsAPI.getAll()); } catch (e) { console.error("Calls to review:", e); }
+  };
+  useEffect(() => { if (canReviewCalls) loadCallReviews(); }, [canReviewCalls]);
+  useRealtimeRefetch(() => { if (stageRef.current === "prospect") loadCallReviews(); }, ["call_reviews"], "call-reviews");
   const [filterPM, setFilterPM] = useState("");
   const [filterSalesRep, setFilterSalesRep] = useState("");
   const [filterCrew, setFilterCrew] = useState("");
@@ -1128,7 +1141,7 @@ export function ClientsList() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <div className="relative max-w-md flex-1">
+          <div className={`relative max-w-md flex-1 ${showCalls ? "hidden" : ""}`}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search by name, email, phone, or address..."
@@ -1231,8 +1244,25 @@ export function ClientsList() {
           {stageFilter && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-muted-foreground">
-                {stageClients.length} clients in <span className="capitalize">{stageFilter}</span>
+                {showCalls ? "Short calls that were not added to Prospects" : <>{stageClients.length} clients in <span className="capitalize">{stageFilter}</span></>}
               </p>
+              {canReviewCalls && callReviews !== null && (
+                <div className="flex rounded-lg border bg-card p-1 shadow-sm" role="tablist" aria-label="Prospect view">
+                  {([["list", "List", List], ["calls", "Calls to review", PhoneCall]] as const).map(([key, label, Icon]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={prospectView === key}
+                      onClick={() => { setProspectView(key); setSelectedIds(new Set()); }}
+                      className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition ${prospectView === key ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      <Icon className="h-4 w-4" /> {label}
+                      {key === "calls" && pendingCallers > 0 && <Badge className="px-1.5 text-xs">{pendingCallers}</Badge>}
+                    </button>
+                  ))}
+                </div>
+              )}
               {stageFilter === "completed" && (
                 <div className="flex rounded-lg border bg-card p-1 shadow-sm" role="tablist" aria-label="Completed view">
                   <button
@@ -1261,6 +1291,8 @@ export function ClientsList() {
             <Suspense fallback={<div className="flex min-h-[420px] items-center justify-center rounded-xl border bg-card"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}>
               <InstallationMapView clients={filterClients(stageClients)} canEdit={role === "admin"} />
             </Suspense>
+          ) : showCalls ? (
+            <CallsToReview calls={callReviews ?? []} reload={loadCallReviews} />
           ) : (
             <ClientTable list={stageClients} stage={stageFilter} />
           )}

@@ -18,6 +18,10 @@ const TRACKING_NUMBER_MAP: Record<string, string> = {
   "2564455451": "Google LSA",
 };
 
+// Answered calls shorter than this go to "Calls to review" instead of Prospects (Jonathan, Dec 16 2026).
+// Change it without a deploy: set the CALL_REVIEW_SECONDS secret (0 turns the review list off).
+const REVIEW_UNDER_SECONDS = parseInt(Deno.env.get("CALL_REVIEW_SECONDS") ?? "60", 10) || 0;
+
 // Strip all non-digit characters, then remove leading US country code 1 from 11-digit numbers
 const digitsOnly = (s: string): string => {
   const d = s.replace(/\D/g, "");
@@ -116,6 +120,33 @@ serve(async (req) => {
       );
     }
 
+    // Short answered call -> review list. Missed calls and voicemails still become prospects so someone calls back.
+    if (answered && !isVoicemail && duration > 0 && duration < REVIEW_UNDER_SECONDS) {
+      const { error: reviewErr } = await supabase.from("call_reviews").insert({
+        call_id:          callId ? String(callId) : null,
+        caller_name:      callerName.trim() || null,
+        caller_phone:     callerPhone,
+        city:             callerCity  || null,
+        state:            callerState || null,
+        zip:              callerZip   || null,
+        lead_source_id:   leadSource.id,
+        tracking_number:  trackingRaw,
+        duration_seconds: duration,
+        recording_url:    recordingUrl || null,
+        called_at:        Number.isNaN(Date.parse(startTime)) ? new Date().toISOString() : startTime,
+      });
+      // 23505 = this call is already saved (CallRail sent it twice)
+      if (!reviewErr || reviewErr.code === "23505") {
+        console.log(`[callrail] ✓ Short call (${duration}s) saved for review: ${callId}`);
+        return new Response(
+          JSON.stringify({ ok: true, review: true, duplicate: !!reviewErr }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      // Never lose a call: if it can't be saved for review, carry on and create the prospect as before.
+      console.error("[callrail] Could not save for review, creating a prospect instead:", reviewErr.message);
+    }
+
     // Prospect stage
     let { data: stage } = await supabase
       .from("pipeline_stages").select("id").eq("name", "Prospect").maybeSingle();
@@ -159,6 +190,12 @@ serve(async (req) => {
     const clientId = newClient.id;
     const isNewClient = true;
     console.log(`[callrail] New client created: ${clientId}`);
+
+    // Earlier short calls from this number are the same person: take them off the review list.
+    const { error: linkErr } = await supabase.from("call_reviews")
+      .update({ status: "moved", client_id: clientId, reviewed_at: new Date().toISOString() })
+      .eq("phone_digits", digitsOnly(callerPhone).slice(-10)).eq("status", "pending");
+    if (linkErr) console.error("[callrail] Could not update the review list:", linkErr.message);
 
     // Build call note
     const durationLabel = duration > 0
