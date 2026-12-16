@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkWebhookSecret } from "../_shared/webhook-secret.ts";
+import { ATTRIBUTION_KEYS, leadSourceForChannel, readAttribution } from "../_shared/lead-attribution.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -57,6 +58,8 @@ const HANDLED_KEYS = new Set([
   "selected_rate","estimate_total","calc_estimate","calc_est_range","calc_finish",
   "calc_thickness_in","selections","verdict","options_summary",
   "sms_consent","smsconsent","sms consent","source_form","form_name","page_title","page",
+  "referral_name","referral_phone",
+  ...ATTRIBUTION_KEYS,
 ]);
 
 // snake_case / kebab-case field key → "Title Case" for readable note labels
@@ -91,17 +94,20 @@ serve(async (req) => {
     console.log("[formspree] Parsed fields (f):", JSON.stringify(f));
 
     // Detect referral program form
-    const isReferral = !!(f.referralName ?? f["Referral Name"]);
+    // Website Partner Program form (referral_name): its name, phone and email belong to the person REFERRING.
+    const isPartnerForm = !!(f.referral_name ?? "").trim();
+    const isReferral = isPartnerForm || !!(f.referralName ?? f["Referral Name"]);
+    const attribution = readAttribution(f);
     console.log(`[formspree] isReferral: ${isReferral}`);
 
     // For referral forms: new lead = referralName/referralPhone, submitter = clientName/Submitted By
     let firstName: string, lastName: string, phone: string;
     if (isReferral) {
-      const refName = (f.referralName ?? f["Referral Name"] ?? "").trim();
+      const refName = (f.referral_name ?? f.referralName ?? f["Referral Name"] ?? "").trim();
       const parts = refName.split(/\s+/);
       firstName = parts[0] ?? "Unknown";
       lastName  = parts.slice(1).join(" ") ?? "";
-      phone     = f.referralPhone ?? f["Referral Phone"] ?? "";
+      phone     = f.referral_phone ?? f.referralPhone ?? f["Referral Phone"] ?? "";
     } else {
       const rawName: string = f.name ?? f.full_name ?? f.clientName ?? f["Full Name"] ?? f["Submitted By"] ?? "";
       const nameParts = rawName.trim().split(/\s+/);
@@ -110,7 +116,8 @@ serve(async (req) => {
       phone     = f.phone ?? f.phone_number ?? "";
     }
 
-    const email: string  = f.email ?? f._replyto ?? "";
+    // Never put the partner's own email on the lead (it would also receive the lead's auto-reply).
+    const email: string  = isPartnerForm ? "" : (f.email ?? f._replyto ?? "");
     const zip: string    = f.zip ?? f.zip_code ?? "";
     const city: string   = f.city ?? "";
     const address: string = f.address ?? "";
@@ -153,8 +160,9 @@ serve(async (req) => {
     const referralLabel = REFERRAL_LABEL_MAP[referralRaw.toLowerCase().trim()] ?? referralRaw;
 
     // Referral program specific fields
-    const referrerName: string  = f.referralName ?? f["Referral Name"] ?? "";
-    const referrerPhone: string = f.referralPhone ?? f["Referral Phone"] ?? "";
+    const referrerName: string  = isPartnerForm ? (f.name ?? "") : (f.referralName ?? f["Referral Name"] ?? "");
+    const referrerPhone: string = isPartnerForm ? (f.phone ?? "") : (f.referralPhone ?? f["Referral Phone"] ?? "");
+    const referrerEmail: string = isPartnerForm ? (f.email ?? "") : "";
     const submittedBy: string   = f["Submitted By"] ?? "";
 
     // Extra calculator / form-specific fields for note
@@ -213,21 +221,24 @@ serve(async (req) => {
       console.log(`[formspree] Same contact within 10 min but different service (existing: ${existingServices || "none"}, new: ${newServices || "none"}) — treating as a new, separate lead.`);
     }
 
-    // Lead source — "Referral" for referral forms, "Website" for everything else
-    const leadSourceName = isReferral ? "Referral" : "Website";
+    // Lead source — "Referral" for referral forms, else the channel that brought the visitor, else "Website"
+    const channelSource = isReferral ? null : leadSourceForChannel(attribution);
+    const leadSourceName = isReferral ? "Referral" : channelSource ?? "Website";
     console.log(`[formspree] Looking up lead source: "${leadSourceName}"`);
     const { data: leadSource, error: leadSourceErr } = await supabase
       .from("lead_sources")
       .select("id")
       .eq("name", leadSourceName)
+      .eq("is_active", true)
+      .limit(1)
       .maybeSingle();
 
     if (leadSourceErr) console.error("[formspree] Lead source lookup error:", leadSourceErr.message);
 
-    // Fallback to Website if Referral not found
+    // Fallback to Website: a renamed or switched-off lead source must never lose the lead
     let resolvedLeadSource = leadSource;
-    if (!resolvedLeadSource && isReferral) {
-      console.warn("[formspree] 'Referral' lead source not found — falling back to Website");
+    if (!resolvedLeadSource) {
+      console.warn(`[formspree] "${leadSourceName}" lead source not found — falling back to Website`);
       const { data: fallbackSource } = await supabase.from("lead_sources").select("id").eq("name", "Website").maybeSingle();
       resolvedLeadSource = fallbackSource;
     }
@@ -278,6 +289,7 @@ serve(async (req) => {
     if (projectDetails) leadFormData.details       = projectDetails;
     if (smsConsent)     leadFormData.sms_consent   = smsConsent;
     Object.assign(leadFormData, extraFields);   // preserve any unmapped fields in the JSON backstop too
+    if (attribution)    leadFormData.attribution   = attribution;
 
     // Insert client
     const insertPayload: Record<string, any> = {
@@ -336,8 +348,10 @@ serve(async (req) => {
     if (isReferral) {
       if (referrerName)  noteParts.push(`Referred by: ${referrerName}`);
       if (referrerPhone) noteParts.push(`Referrer phone: ${referrerPhone}`);
+      if (referrerEmail) noteParts.push(`Referrer email: ${referrerEmail}`);
       if (submittedBy)   noteParts.push(`Form submitted by: ${submittedBy}`);
     }
+    if (attribution) noteParts.push(`Came to the website from: ${attribution.channel}${attribution.campaign ? ` (campaign: ${attribution.campaign})` : ""}`);
 
     // Everything else the form sent (captured generically — never silently dropped)
     if (extraParts.length) noteParts.push(...extraParts);

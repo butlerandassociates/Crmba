@@ -2186,6 +2186,25 @@ export function ClientDetail() {
                 </SelectContent>
               </Select>
             </div>
+            {client.lead_form_data?.attribution?.channel && (
+              <div>
+                <div className="text-sm font-medium mb-1">How They Found Us</div>
+                <dl className="space-y-0.5 text-xs">
+                  {([
+                    ["Channel", client.lead_form_data.attribution.channel],
+                    ["Campaign", client.lead_form_data.attribution.campaign],
+                    ["Keyword", client.lead_form_data.attribution.keyword],
+                    ["First page", client.lead_form_data.attribution.landing_page === "/" ? "Home page" : client.lead_form_data.attribution.landing_page],
+                    ["Form", client.lead_form_data.source_form],
+                  ] as [string, string | undefined][]).filter(([, v]) => v).map(([label, value]) => (
+                    <div key={label} className="flex gap-2">
+                      <dt className="w-16 shrink-0 text-muted-foreground">{label}</dt>
+                      <dd className="min-w-0 break-words">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
             {client.sales_rep_id && (
               <div>
                 <div className="text-sm font-medium mb-1">Sales Rep</div>
