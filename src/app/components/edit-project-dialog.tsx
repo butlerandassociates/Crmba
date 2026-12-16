@@ -22,6 +22,7 @@ import {
 import { Loader2 } from "lucide-react";
 import { projectsAPI, clientsAPI, usersAPI, activityLogAPI, commissionPaymentsAPI } from "../utils/api";
 import { supabase } from "@/lib/supabase";
+import { todayInBusinessZone } from "../utils/sales-tax-reminder";
 import { toast } from "sonner";
 
 interface EditProjectDialogProps {
@@ -260,7 +261,7 @@ export function EditProjectDialog({
 
       // Sync client status based on start date change
       if (form.start_date && form.client_id) {
-        const today = new Date().toISOString().split("T")[0];
+        const today = todayInBusinessZone();
         const { data: clientData } = await supabase
           .from("clients")
           .select("status, pipeline_stage_id")
@@ -275,10 +276,11 @@ export function EditProjectDialog({
             .ilike("name", "sold")
             .maybeSingle();
           if (soldStage) {
-            await supabase
+            const { error: soldErr } = await supabase
               .from("clients")
               .update({ status: "sold", pipeline_stage_id: soldStage.id })
               .eq("id", form.client_id);
+            if (soldErr) throw new Error(soldErr.message);
             await projectsAPI.update(project.id, { status: "sold" });
             activityLogAPI.create({
               client_id: form.client_id,
@@ -295,10 +297,11 @@ export function EditProjectDialog({
             .ilike("name", "active")
             .maybeSingle();
           if (activeStage) {
-            await supabase
+            const { error: activeErr } = await supabase
               .from("clients")
               .update({ status: "active", pipeline_stage_id: activeStage.id })
               .eq("id", form.client_id);
+            if (activeErr) throw new Error(activeErr.message);
             await projectsAPI.update(project.id, { status: "active", active_at: new Date().toISOString() });
             activityLogAPI.create({
               client_id: form.client_id,

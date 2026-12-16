@@ -140,6 +140,7 @@ import { fileTypesAPI, FALLBACK_FILE_TYPES, type FileType } from "../api/file-ty
 import { filesAPI } from "../api/files";
 import { EmailOpenBadge, type EmailTrackingRow } from "./email-open-badge";
 import { newTrackingId } from "../utils/email-tracking";
+import { todayInBusinessZone } from "../utils/sales-tax-reminder";
 import { FieldInstallationOrderModal } from "./field-installation-order-modal";
 import { EditProjectDialog } from "./edit-project-dialog";
 import { Progress } from "./ui/progress";
@@ -497,23 +498,24 @@ export function ClientDetail() {
     if (client.status !== "sold") return;
     if (justMovedToSoldRef.current) return;
     const project = clientProjects[0];
-    if (!project?.startDate) return;
-    const start = new Date(project.startDate + "T00:00:00"); // force local-time parse (date-only strings are UTC by spec)
-    start.setHours(0, 0, 0, 0);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (today >= start) {
-      const now = new Date().toISOString();
-      Promise.all([
-        clientsAPI.update(id, { status: "active" }),
-        project.id ? projectsAPI.update(project.id, { status: "active", active_at: now }) : Promise.resolve(),
-      ]).then(() => {
-        setClient((prev: any) => ({ ...prev, status: "active" }));
-        setClientProjects((prev) => prev.map((p) => p.id === project.id ? { ...p, status: "active" } : p));
-        logStageHistory(id, "sold", "active", null);
-        activityLogAPI.create({ client_id: id, action_type: "status_changed", description: "Automatically moved to Active — start date reached" }).then(loadActivityLog).catch(() => {});
-      }).catch(() => {});
-    }
+    if (!project?.id || !project.startDate || project.startDate > todayInBusinessZone()) return;
+    let cancelled = false;
+    (async () => {
+      // After a date edit the client reloads before its projects, so the start date in state can still be the old
+      // one. Re-read it, otherwise a job just moved back to Sold is flipped straight to Active again.
+      const { data: fresh } = await supabase.from("projects").select("start_date").eq("id", project.id).maybeSingle();
+      if (cancelled || justMovedToSoldRef.current) return;
+      if (!fresh?.start_date || fresh.start_date > todayInBusinessZone()) return;
+      const { data: moved, error } = await supabase
+        .from("clients").update({ status: "active" }).eq("id", id).eq("status", "sold").select("id");
+      if (error || !moved?.length) return;
+      await projectsAPI.update(project.id, { status: "active", active_at: new Date().toISOString() });
+      setClient((prev: any) => prev?.id === id ? { ...prev, status: "active" } : prev);
+      setClientProjects((prev) => prev.map((p) => p.id === project.id ? { ...p, status: "active" } : p));
+      logStageHistory(id, "sold", "active", null);
+      activityLogAPI.create({ client_id: id, action_type: "status_changed", description: "Automatically moved to Active — start date reached" }).then(loadActivityLog).catch(() => {});
+    })().catch(() => {});
+    return () => { cancelled = true; };
   }, [client?.status, clientProjects.length]);
 
   // DB triggers (migrations 049+050) keep total_costs/gross_profit/profit_margin current.
