@@ -2193,6 +2193,8 @@ export function ClientDetail() {
                   {([
                     ["Channel", client.lead_form_data.attribution.channel],
                     ["Campaign", client.lead_form_data.attribution.campaign],
+                    ["Ad set", client.lead_form_data.attribution.ad_set],
+                    ["Ad", client.lead_form_data.attribution.ad],
                     ["Keyword", client.lead_form_data.attribution.keyword],
                     ["First page", client.lead_form_data.attribution.landing_page === "/" ? "Home page" : client.lead_form_data.attribution.landing_page],
                     ["Form", client.lead_form_data.source_form],
