@@ -76,3 +76,6 @@ playwright-*.mjs
 Crmba-Documents/live-schema.json
 Crmba-Documents/live-functions.json
 Crmba-Documents/*.csv
+
+# Supabase CLI local state (changes on every CLI run)
+supabase/.temp/

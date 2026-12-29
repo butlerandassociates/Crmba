@@ -44,6 +44,7 @@ import {
 import { Switch } from "./ui/switch";
 import { estimatesAPI, clientsAPI, productsAPI, estimateTemplatesAPI, wizardVariantsAPI, activityLogAPI, notificationsAPI, warrantyAPI, projectsAPI, companySettingsAPI } from "../utils/api";
 import { qtyLabel } from "../utils/qty-label";
+import { buildProposalEmailHtml, contactFromRep } from "@/app/utils/proposal-email-html";
 import { calcPmCommission, calcSalesRepCommission, resolveEffectiveCommissionRates, calcBadQualifyingDirectCost, calcContingencyReserve, calcClientProposalTotal, roundCents } from "../utils/financials";
 import { clientRecipientEmails } from "../utils/client-emails";
 import { newTrackingId } from "../utils/email-tracking";
@@ -1935,94 +1936,22 @@ export function ProposalDetail() {
         ...Object.entries(catMap).map(([name, total]) => ({ name, total })),
         ...uncatItems,
       ];
-      const scopeTableRows = scopeRows.map(r =>
-        `<tr><td style="padding:10px 16px;font-family:Inter,sans-serif;font-size:13px;color:#3A3A38;border-bottom:1px solid #F5F3EF;">${r.name}</td><td style="padding:10px 16px;font-family:Inter,sans-serif;font-size:13px;color:#3A3A38;text-align:right;border-bottom:1px solid #F5F3EF;font-variant-numeric:tabular-nums;">${fmt(r.total)}</td></tr>`
-      ).join("");
-      const grandTotal = fmt(calcClientProposalTotal({
+      const grandTotalNum = calcClientProposalTotal({
         subtotal: proposal?.subtotal, badAmount: proposal?.bad_amount, pmLaborMarkedUp: pmLaborMarkedUpValue,
         taxAmount: proposal?.tax_amount, discountAmount: proposal?.discount_amount, stripeFeeEnabled: proposal?.stripe_fee_enabled,
-      }).total);
-
-      // Build review quotes (show up to 2)
-      const topReviews = reviews.slice(0, 2);
-      const reviewsHtml = topReviews.length > 0 ? `
-        <div style="margin:0 0 28px 0;">
-          <p style="font-family:Inter,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 14px 0;">What Our Clients Say</p>
-          ${topReviews.map(r => `
-            <div style="background:#F5F3EF;border-left:3px solid #BB984D;padding:12px 16px;margin:0 0 10px 0;border-radius:0 4px 4px 0;">
-              <p style="font-family:Inter,sans-serif;font-size:12px;color:#3A3A38;line-height:1.7;margin:0 0 6px 0;font-style:italic;">"${r.review_text}"</p>
-              <p style="font-family:Inter,sans-serif;font-size:11px;color:#BB984D;font-weight:500;margin:0;">— ${r.reviewer_name} ${"★".repeat(r.rating)}</p>
-            </div>
-          `).join("")}
-        </div>
-      ` : "";
-
-      const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-</head>
-<body style="margin:0;padding:0;background:#F5F3EF;font-family:Inter,Helvetica,Arial,sans-serif;">
-  <div style="max-width:600px;margin:0 auto;padding:32px 16px;">
-
-    <!-- Header — centered B&A logo + company name -->
-    <div style="background:#0A0A0A;border-radius:6px 6px 0 0;padding:28px 32px;text-align:center;">
-      <img src="https://yohhdvwifjgarnaxrbev.supabase.co/storage/v1/object/public/assets/ba-logo.png" alt="Butler &amp; Associates" height="56" style="height:56px;width:auto;display:block;margin:0 auto 12px auto;" />
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0;">Butler &amp; Associates Construction, Inc.</p>
-    </div>
-    <!-- Gold rule -->
-    <div style="height:2px;background:linear-gradient(90deg,#BB984D,#8A7040);"></div>
-
-    <!-- Body -->
-    <div style="background:#fff;border:1px solid #E8E4DC;border-top:none;border-radius:0 0 6px 6px;padding:32px;">
-
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 16px 0;">Your Proposal Is Ready</p>
-
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:14px;color:#3A3A38;line-height:1.7;margin:0 0 28px 0;">${emailMessage.replace(/\n/g, '<br>')}</p>
-
-      <!-- Scope of Work summary -->
-      ${scopeRows.length > 0 ? `
-      <div style="margin:0 0 28px 0;">
-        <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 10px 0;">Scope of Work</p>
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-radius:6px;overflow:hidden;border:1px solid #E8E4DC;">
-          <tr style="background:#0A0A0A;">
-            <td style="padding:10px 16px;font-family:Inter,Helvetica,Arial,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;">Item</td>
-            <td style="padding:10px 16px;font-family:Inter,Helvetica,Arial,sans-serif;font-size:9px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;text-align:right;">Amount</td>
-          </tr>
-          ${scopeTableRows}
-          <tr style="background:#F5F3EF;border-top:2px solid #E8E4DC;">
-            <td style="padding:14px 16px;font-family:Inter,Helvetica,Arial,sans-serif;font-size:14px;font-weight:700;color:#0A0A0A;">Total Investment</td>
-            <td style="padding:14px 16px;font-family:Georgia,serif;font-size:22px;font-weight:400;color:#BB984D;text-align:right;font-variant-numeric:tabular-nums;">${grandTotal}</td>
-          </tr>
-        </table>
-      </div>
-      ` : ""}
-
-      <!-- CTA — placed right under the scope/total card (before reviews) so clients see it -->
-      <div style="text-align:center;margin:0 0 28px 0;">
-        <a href="${proposalLink}" style="display:inline-block;background:#0A0A0A;color:#BB984D;padding:14px 40px;border-radius:4px;text-decoration:none;font-family:Inter,Helvetica,Arial,sans-serif;font-size:13px;font-weight:500;letter-spacing:0.08em;">
-          View Proposal
-        </a>
-      </div>
-
-      ${reviewsHtml}
-
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:12px;color:#3A3A38;opacity:0.65;margin:0;line-height:1.6;text-align:center;">
-        This proposal is valid for 30 days. Questions? Reply to this email or call
-        <a href="tel:2566174691" style="color:#BB984D;text-decoration:none;">(256) 617-4691</a>.
-      </p>
-    </div>
-
-    <!-- Footer -->
-    <div style="text-align:center;padding:20px 0 0 0;">
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:10px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;margin:0;">Butler &amp; Associates Construction, Inc.</p>
-      <p style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:11px;color:#3A3A38;opacity:0.55;margin:4px 0 0 0;">6275 University Drive NW, Suite 37-314 · Huntsville, AL 35806</p>
-    </div>
-
-  </div>
-</body>
-</html>`;
+      }).total;
+      const html = buildProposalEmailHtml({
+        clientFirstName: (client?.first_name ?? "").trim(),
+        projectName: proposal?.title ?? "",
+        message: emailMessage,
+        rows: scopeRows,
+        discount: Number(proposal?.discount_amount ?? 0),
+        total: grandTotalNum,
+        proposalUrl: proposalLink,
+        pdfAttached: attachProposalPdf,
+        contact: contactFromRep(client?.sales_rep),
+        reviews,
+      });
       let attachments: { content: string; filename: string; type: string; disposition: string }[] | undefined;
       if (attachProposalPdf) {
         const pdfBase64 = await generatePdfBase64();
@@ -2038,7 +1967,7 @@ export function ProposalDetail() {
 
       const trackingId = newTrackingId();
       const { error } = await supabase.functions.invoke("send-email", {
-        body: { to: emailTo, subject: emailSubject, html, from_name: "Butler & Associates Construction", attachments, cc: ["info@butlerconstruction.co"], tracking_id: trackingId, client_id: proposal.client_id },
+        body: { to: emailTo, subject: emailSubject, html, from_name: "Butler & Associates Construction", reply_to: "info@butlerconstruction.co", attachments, cc: ["info@butlerconstruction.co"], tracking_id: trackingId, client_id: proposal.client_id },
       });
       if (error) throw error;
       await estimatesAPI.updateStatus(proposal.id, "sent");
@@ -3531,7 +3460,6 @@ export function ProposalDetail() {
                 const proposalLink = portalToken
                   ? `https://client.butlerconstruction.co/portal/${portalToken}?tab=proposals`
                   : `${window.location.origin}/p/${proposal?.id}`;
-                const fmtP = (v: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 }).format(v || 0);
                 const lineItemsP: any[] = proposal?.line_items ?? [];
                 const catMapP: Record<string, number> = {};
                 const uncatP: { name: string; total: number }[] = [];
@@ -3542,41 +3470,21 @@ export function ProposalDetail() {
                   else uncatP.push({ name: item.product_name ?? item.name ?? "Item", total });
                 }
                 const scopeRowsP = [...Object.entries(catMapP).map(([n, t]) => ({ name: n, total: t })), ...uncatP];
-                const scopeHtmlP = scopeRowsP.map(r =>
-                  `<tr><td style="padding:10px 16px;font-size:13px;color:#3A3A38;border-bottom:1px solid #F5F3EF;">${r.name}</td><td style="padding:10px 16px;font-size:13px;color:#3A3A38;text-align:right;border-bottom:1px solid #F5F3EF;">${fmtP(r.total)}</td></tr>`
-                ).join("");
-                const grandTotalP = fmtP(calcClientProposalTotal({
-                  subtotal: proposal?.subtotal, badAmount: proposal?.bad_amount, pmLaborMarkedUp: pmLaborMarkedUpValue,
-                  taxAmount: proposal?.tax_amount, discountAmount: proposal?.discount_amount, stripeFeeEnabled: proposal?.stripe_fee_enabled,
-                }).total);
-                const topReviewsP = reviews.slice(0, 2);
-                const reviewsHtmlP = topReviewsP.length > 0 ? `
-                  <div style="margin:0 0 28px 0;">
-                    <p style="font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 14px 0;">What Our Clients Say</p>
-                    ${topReviewsP.map(r => `<div style="background:#F5F3EF;border-left:3px solid #BB984D;padding:12px 16px;margin:0 0 10px 0;border-radius:0 4px 4px 0;"><p style="font-size:12px;color:#3A3A38;line-height:1.7;margin:0 0 6px 0;font-style:italic;">"${r.review_text}"</p><p style="font-size:11px;color:#BB984D;font-weight:500;margin:0;">— ${r.reviewer_name} ${"★".repeat(r.rating)}</p></div>`).join("")}
-                  </div>` : "";
-                return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><style>*{font-family:Inter,Helvetica,Arial,sans-serif}::-webkit-scrollbar{width:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:rgba(0,0,0,.18);border-radius:4px}</style></head>
-<body style="margin:0;padding:0;background:#F5F3EF;">
-<div style="max-width:600px;margin:0 auto;padding:32px 16px;">
-  <div style="background:#0A0A0A;border-radius:6px 6px 0 0;padding:28px 32px;text-align:center;">
-    <img src="https://yohhdvwifjgarnaxrbev.supabase.co/storage/v1/object/public/assets/ba-logo.png" alt="B&amp;A" height="56" style="height:56px;width:auto;display:block;margin:0 auto 12px auto;" onerror="this.style.display='none'"/>
-    <p style="font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0;">Butler &amp; Associates Construction, Inc.</p>
-  </div>
-  <div style="height:2px;background:linear-gradient(90deg,#BB984D,#8A7040);"></div>
-  <div style="background:#fff;border:1px solid #E8E4DC;border-top:none;border-radius:0 0 6px 6px;padding:32px;">
-    <p style="font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 16px 0;">Your Proposal Is Ready</p>
-    <p style="font-size:14px;color:#3A3A38;line-height:1.7;margin:0 0 28px 0;">${emailMessage.replace(/\n/g, '<br>')}</p>
-    ${scopeRowsP.length > 0 ? `<div style="margin:0 0 28px 0;"><p style="font-size:9px;font-weight:500;letter-spacing:0.18em;text-transform:uppercase;color:#BB984D;margin:0 0 10px 0;">Scope of Work</p><table width="100%" cellpadding="0" cellspacing="0" style="border-radius:6px;overflow:hidden;border:1px solid #E8E4DC;"><tr style="background:#0A0A0A;"><td style="padding:10px 16px;font-size:9px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;">Item</td><td style="padding:10px 16px;font-size:9px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;text-align:right;">Amount</td></tr>${scopeHtmlP}<tr style="background:#F5F3EF;border-top:2px solid #E8E4DC;"><td style="padding:14px 16px;font-size:14px;font-weight:700;color:#0A0A0A;">Total Investment</td><td style="padding:14px 16px;font-size:22px;color:#BB984D;text-align:right;">${grandTotalP}</td></tr></table></div>` : ""}
-    <div style="text-align:center;margin:0 0 28px 0;"><a href="${proposalLink}" style="display:inline-block;background:#0A0A0A;color:#BB984D;padding:14px 40px;border-radius:4px;text-decoration:none;font-size:13px;font-weight:500;letter-spacing:0.08em;">View Proposal</a></div>
-    ${reviewsHtmlP}
-    <p style="font-size:12px;color:#3A3A38;opacity:0.65;margin:0;line-height:1.6;text-align:center;">This proposal is valid for 30 days. Questions? Reply to this email or call <a href="tel:2566174691" style="color:#BB984D;text-decoration:none;">(256) 617-4691</a>.</p>
-  </div>
-  <div style="text-align:center;padding:20px 0 0 0;">
-    <p style="font-size:10px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#BB984D;margin:0;">Butler &amp; Associates Construction, Inc.</p>
-    <p style="font-size:11px;color:#3A3A38;opacity:0.55;margin:4px 0 0 0;">6275 University Drive NW, Suite 37-314 · Huntsville, AL 35806</p>
-  </div>
-</div>
-</body></html>`;
+                return buildProposalEmailHtml({
+                  clientFirstName: (client?.first_name ?? "").trim(),
+                  projectName: proposal?.title ?? "",
+                  message: emailMessage,
+                  rows: scopeRowsP,
+                  discount: Number(proposal?.discount_amount ?? 0),
+                  total: calcClientProposalTotal({
+                    subtotal: proposal?.subtotal, badAmount: proposal?.bad_amount, pmLaborMarkedUp: pmLaborMarkedUpValue,
+                    taxAmount: proposal?.tax_amount, discountAmount: proposal?.discount_amount, stripeFeeEnabled: proposal?.stripe_fee_enabled,
+                  }).total,
+                  proposalUrl: proposalLink,
+                  pdfAttached: attachProposalPdf,
+                  contact: contactFromRep(client?.sales_rep),
+                  reviews,
+                });
               })()}
               className="w-full h-full border-0"
               title="Email Preview"

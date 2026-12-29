@@ -1,18 +1,16 @@
 import { useState, useEffect } from "react";
-import { qtyLabel } from "../../utils/qty-label";
-import { proposalPriceRows } from "../../utils/proposal-price-rows";
-import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { Card, CardContent } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Badge } from "../../components/ui/badge";
-import { Textarea } from "../../components/ui/textarea";
-import { Input } from "../../components/ui/input";
 import { Sheet, SheetContent } from "../../components/ui/sheet";
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Dialog, DialogContent,
 } from "../../components/ui/dialog";
-import { CheckCircle2, XCircle, ClipboardCheck, ArrowLeft, DollarSign, Download, Loader2, Eye } from "lucide-react";
+import { ClipboardCheck, ArrowLeft, Download, Loader2, Eye } from "lucide-react";
 import type { PortalProposal } from "../api/portal";
 import { portalAction } from "../api/portal";
+import { supabase } from "@/lib/supabase";
+import { ProposalPage } from "../../components/proposal-page/ProposalPage";
 
 interface Props {
   proposals: PortalProposal[];
@@ -26,12 +24,6 @@ interface Props {
 
 export function PortalProposals({ proposals, token, onActionComplete, autoOpenSingle, onAutoOpenHandled }: Props) {
   const [viewingId, setViewingId] = useState<string | null>(null);
-  const [declineProposalId, setDeclineProposalId] = useState<string | null>(null);
-  const [declineReason, setDeclineReason] = useState("");
-  const [signingProposalId, setSigningProposalId] = useState<string | null>(null);
-  const [signatureName, setSignatureName] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [localStatuses, setLocalStatuses] = useState<Record<string, "accepted" | "declined">>({});
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -78,37 +70,22 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
   const fmt = (v: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0 }).format(v);
   const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
 
-  const handleAccept = async () => {
-    if (!signingProposalId || !signatureName.trim()) return;
-    setLoading(true);
-    setError(null);
-    const result = await portalAction(token, "proposal_accept", signingProposalId, signatureName);
-    setLoading(false);
-    if (result.success) {
-      setLocalStatuses(prev => ({ ...prev, [signingProposalId]: "accepted" }));
-      setSigningProposalId(null);
-      setSignatureName("");
-      onActionComplete?.();
-    } else {
-      setError(result.error ?? "Failed to accept proposal. Please try again.");
-    }
-  };
+  // Full proposal data (line items, BAD/PM/tax/fees, sales rep, reviews) comes from the same RPC the public
+  // page uses, so the portal shows exactly what the /p/ link shows.
+  const [pageData, setPageData] = useState<any>(null);
+  useEffect(() => {
+    if (!viewingId) return;
+    let live = true;
+    supabase.rpc("get_public_proposal", { p_id: viewingId }).then(({ data }) => { if (live && data) setPageData(data); });
+    return () => { live = false; };
+  }, [viewingId]);
 
-  const handleDecline = async () => {
-    if (!declineProposalId) return;
-    setLoading(true);
-    setError(null);
-    const result = await portalAction(token, "proposal_decline", declineProposalId, declineReason);
-    setLoading(false);
-    if (result.success) {
-      setLocalStatuses(prev => ({ ...prev, [declineProposalId]: "declined" }));
-      setDeclineProposalId(null);
-      setDeclineReason("");
-      setViewingId(null);
-      onActionComplete?.();
-    } else {
-      setError(result.error ?? "Failed to submit response. Please try again.");
-    }
+  const respondInPortal = async (id: string, action: "accept" | "decline", reason?: string) => {
+    const result = await portalAction(token, action === "accept" ? "proposal_accept" : "proposal_decline", id, action === "decline" ? (reason ?? "") : undefined);
+    if (!result.success) return { ok: false, error: result.error ?? "We couldn't save that. Please try again." };
+    setLocalStatuses(prev => ({ ...prev, [id]: action === "accept" ? "accepted" : "declined" }));
+    onActionComplete?.();
+    return { ok: true };
   };
 
   const viewingProposal = viewingId ? proposals.find(p => p.id === viewingId) ?? null : null;
@@ -184,7 +161,6 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
         <SheetContent side="right" className="w-full sm:max-w-3xl p-0 flex flex-col overflow-hidden">
           {viewingProposal && (() => {
             const effectiveStatus = localStatuses[viewingProposal.id] ?? viewingProposal.status;
-            const isPending = effectiveStatus === "sent" || effectiveStatus === "opened";
             const isAccepted = effectiveStatus === "accepted";
             const badgeClass = isAccepted ? "border-green-600 text-green-600"
               : effectiveStatus === "declined" ? "border-red-500 text-red-500"
@@ -229,137 +205,18 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
                   </div>
                 </div>
 
-                {/* Scrollable body */}
-                <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-6">
-                  {/* Action required banner */}
-                  {isPending && (
-                    <Card className="border-orange-200 bg-orange-50">
-                      <CardContent className="p-4 flex items-start gap-3">
-                        <ClipboardCheck className="h-5 w-5 text-orange-600 flex-shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-semibold text-sm text-orange-900 mb-1">Action Required</p>
-                          <p className="text-sm text-orange-800">Please review this proposal and accept or decline to proceed.</p>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )}
-
-                  {/* Totals */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <Card>
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-medium text-gray-600 flex items-center gap-2">
-                          <DollarSign className="h-4 w-4" /> Subtotal
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="pt-0">
-                        <div className="text-2xl font-bold">{fmt(viewingProposal.subtotal)}</div>
-                      </CardContent>
-                    </Card>
-                    <Card className="border-2 border-black">
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-sm font-medium text-gray-600 flex items-center gap-2">
-                          <DollarSign className="h-4 w-4" /> Total
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="pt-0">
-                        <div className="text-2xl font-bold">{fmt(viewingProposal.total)}</div>
-                      </CardContent>
-                    </Card>
-                  </div>
-
-                  {/* Line items */}
-                  {viewingProposal.line_items.length > 0 && (
-                    <Card>
-                      <CardHeader className="px-3 lg:px-4 pt-3 lg:pt-4 pb-2">
-                        <CardTitle className="text-sm font-semibold text-gray-700" style={{ fontFamily: "Lato, sans-serif" }}>Scope of Work & Pricing</CardTitle>
-                      </CardHeader>
-                      <CardContent className="p-0">
-                        <div className="overflow-x-auto">
-                          <table className="w-full">
-                            <thead className="border-b bg-gray-50">
-                              <tr>
-                                <th className="text-left p-2 lg:p-4 text-xs font-bold text-gray-600">ITEM</th>
-                                <th className="text-right p-2 lg:p-4 text-xs font-bold text-gray-600 whitespace-nowrap">TOTAL</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y">
-                              {viewingProposal.line_items.map(item => (
-                                <tr key={item.id} className="hover:bg-gray-50">
-                                  <td className="p-2 lg:p-4">
-                                    <div className="text-sm font-medium">{item.name}{qtyLabel(item) ? <span className="font-normal text-gray-500"> — {qtyLabel(item)}</span> : null}</div>
-                                    {item.description && <div className="text-xs text-gray-500 mt-0.5">{item.description}</div>}
-                                  </td>
-                                  <td className="p-2 lg:p-4 text-right text-sm font-semibold whitespace-nowrap">{fmt(item.quantity * item.client_price)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                            <tfoot className="border-t bg-gray-50">
-                              {/* every row the client is charged for (subtotal, discount, Base/Aggregate/Disposal incl. PM labor, tax,
-                                  CC fee) — always adds up to TOTAL */}
-                              {proposalPriceRows(viewingProposal).rows.map((row) => (
-                                <tr key={row.key}>
-                                  <td className="p-2 lg:p-4 text-right text-sm text-gray-600 whitespace-nowrap">{row.label}</td>
-                                  <td className="p-2 lg:p-4 text-right text-sm font-semibold whitespace-nowrap">{row.amount < 0 ? `− ${fmt(-row.amount)}` : fmt(row.amount)}</td>
-                                </tr>
-                              ))}
-                              <tr>
-                                <td className="p-2 lg:p-4 text-right font-bold whitespace-nowrap">TOTAL</td>
-                                <td className="p-2 lg:p-4 text-right text-lg font-black whitespace-nowrap">{fmt(viewingProposal.total)}</td>
-                              </tr>
-                            </tfoot>
-                          </table>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )}
-
-                  {/* Action buttons — pending only */}
-                  {isPending && (
-                    <Card className="border-2 border-black bg-gray-50">
-                      <CardContent className="p-6">
-                        <div className="text-center space-y-4">
-                          <div>
-                            <h3 className="text-xl font-black mb-2" style={{ fontFamily: "Lato, sans-serif" }}>Ready to Move Forward?</h3>
-                            <p className="text-sm text-gray-600">Review the scope and pricing above, then accept to authorize Butler &amp; Associates to proceed.</p>
-                          </div>
-                          <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                            <Button variant="outline" className="gap-2 border-red-300 text-red-600 hover:bg-red-50" onClick={() => setDeclineProposalId(viewingProposal.id)}>
-                              <XCircle className="h-4 w-4" /> Decline
-                            </Button>
-                            <Button className="gap-2 bg-green-600 hover:bg-green-700 text-white" onClick={() => setSigningProposalId(viewingProposal.id)}>
-                              <CheckCircle2 className="h-4 w-4" /> Accept Proposal
-                            </Button>
-                          </div>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )}
-
-                  {/* Accepted state */}
-                  {isAccepted && (
-                    <Card className="border-2 border-green-600 bg-green-50">
-                      <CardContent className="p-6 text-center">
-                        <CheckCircle2 className="h-8 w-8 text-green-600 mx-auto mb-2" />
-                        <p className="font-bold text-green-900">Proposal Accepted</p>
-                        {viewingProposal.accepted_at && (
-                          <p className="text-sm text-green-700 mt-1">Accepted on {fmtDate(viewingProposal.accepted_at)}</p>
-                        )}
-                      </CardContent>
-                    </Card>
-                  )}
-
-                  {/* Declined state */}
-                  {effectiveStatus === "declined" && (
-                    <Card className="border-2 border-red-200 bg-red-50">
-                      <CardContent className="p-6 text-center">
-                        <XCircle className="h-8 w-8 text-red-500 mx-auto mb-2" />
-                        <p className="font-bold text-red-900">You declined this proposal</p>
-                        {viewingProposal.declined_at && (
-                          <p className="text-sm text-red-700 mt-1">Declined on {fmtDate(viewingProposal.declined_at)}</p>
-                        )}
-                      </CardContent>
-                    </Card>
+                {/* Scrollable body — same page as the public proposal link (Jonathan's Dec 30 2026 design) */}
+                <div className="flex-1 overflow-y-auto">
+                  {pageData?.id === viewingProposal.id ? (
+                    <ProposalPage
+                      embedded
+                      data={pageData}
+                      status={effectiveStatus === "accepted" ? "accepted" : effectiveStatus === "declined" ? "declined" : null}
+                      onAccept={() => respondInPortal(viewingProposal.id, "accept")}
+                      onDecline={(reason) => respondInPortal(viewingProposal.id, "decline", reason)}
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
                   )}
                 </div>
               </>
@@ -369,36 +226,6 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
       </Sheet>
 
       {/* Accept modal — signature */}
-      <Dialog open={!!signingProposalId} onOpenChange={open => { if (!open) { setSigningProposalId(null); setSignatureName(""); } }}>
-        <DialogContent className="w-[95vw] max-w-lg p-0 flex flex-col max-h-[90vh]">
-          <DialogHeader className="px-6 pt-6 pb-4 border-b flex-shrink-0">
-            <DialogTitle className="text-xl font-black" style={{ fontFamily: "Lato, sans-serif" }}>Accept Proposal</DialogTitle>
-            <DialogDescription>Type your full name to electronically sign and accept this proposal.</DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-            <div>
-              <label className="text-sm font-semibold text-gray-700 mb-2 block">Your Full Name</label>
-              <Input
-                placeholder="Your full name"
-                value={signatureName}
-                onChange={e => setSignatureName(e.target.value)}
-                className="text-lg"
-                style={{ fontFamily: "Brush Script MT, cursive" }}
-              />
-              <p className="text-xs text-gray-500 mt-2">
-                By typing your name, you agree to the terms of this proposal and authorize Butler &amp; Associates to proceed with the described work.
-              </p>
-            </div>
-            {error && <div className="text-sm text-red-600">{error}</div>}
-          </div>
-          <div className="px-6 py-4 border-t flex-shrink-0 flex gap-3">
-            <Button variant="outline" className="flex-1" onClick={() => { setSigningProposalId(null); setSignatureName(""); }} disabled={loading}>Cancel</Button>
-            <Button className="flex-1 bg-green-600 hover:bg-green-700 text-white" disabled={!signatureName.trim() || loading} onClick={handleAccept}>
-              {loading ? "Submitting..." : "Confirm & Accept"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
 
       {/* PDF Preview modal */}
       {(() => {
@@ -425,32 +252,6 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
       })()}
 
       {/* Decline modal */}
-      <Dialog open={!!declineProposalId} onOpenChange={open => { if (!open) { setDeclineProposalId(null); setDeclineReason(""); } }}>
-        <DialogContent className="w-[95vw] max-w-lg p-0 flex flex-col max-h-[90vh]">
-          <DialogHeader className="px-6 pt-6 pb-4 border-b flex-shrink-0">
-            <DialogTitle className="text-xl font-black" style={{ fontFamily: "Lato, sans-serif" }}>Decline Proposal</DialogTitle>
-            <DialogDescription>Let us know your concerns and we'll follow up to discuss alternatives.</DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-            <div>
-              <label className="text-sm font-semibold text-gray-700 mb-2 block">Reason (optional)</label>
-              <Textarea
-                placeholder="What concerns do you have? We'd love to address them."
-                value={declineReason}
-                onChange={e => setDeclineReason(e.target.value)}
-                className="min-h-[120px]"
-              />
-            </div>
-            {error && <div className="text-sm text-red-600">{error}</div>}
-          </div>
-          <div className="px-6 py-4 border-t flex-shrink-0 flex gap-3">
-            <Button variant="outline" className="flex-1" onClick={() => { setDeclineProposalId(null); setDeclineReason(""); }} disabled={loading}>Cancel</Button>
-            <Button className="flex-1 bg-red-600 hover:bg-red-700 text-white" disabled={loading} onClick={handleDecline}>
-              {loading ? "Submitting..." : "Decline Proposal"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
