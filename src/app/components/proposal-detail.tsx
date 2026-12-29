@@ -3422,7 +3422,7 @@ export function ProposalDetail() {
                 Attach Proposal PDF
               </label>
             </div>
-            <p className="text-xs text-muted-foreground">A "View Proposal" button linking to the proposal page will be included automatically.</p>
+            <p className="text-xs text-muted-foreground">A "Review your proposal" button linking to the proposal page will be included automatically.</p>
           </div>
           {/* Fixed footer */}
           {/* phones: Send on its own full-width row, Cancel + Preview side by side under it */}

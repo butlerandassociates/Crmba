@@ -630,7 +630,7 @@ function ProposalEmailTemplateCard() {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Proposal Email Template</CardTitle>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Email sent to clients when a proposal is shared. A "View Proposal" button and scope-of-work table are added automatically.
+          Email sent to clients when a proposal is shared. A "Review your proposal" button and the project investment table are added automatically.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
