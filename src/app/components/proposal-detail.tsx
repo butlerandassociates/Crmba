@@ -44,7 +44,7 @@ import {
 import { Switch } from "./ui/switch";
 import { estimatesAPI, clientsAPI, productsAPI, estimateTemplatesAPI, wizardVariantsAPI, activityLogAPI, notificationsAPI, warrantyAPI, projectsAPI, companySettingsAPI } from "../utils/api";
 import { qtyLabel } from "../utils/qty-label";
-import { buildProposalEmailHtml, contactFromRep } from "@/app/utils/proposal-email-html";
+import { buildProposalEmailHtml, contactFromRep, withThinScroll } from "@/app/utils/proposal-email-html";
 import { calcPmCommission, calcSalesRepCommission, resolveEffectiveCommissionRates, calcBadQualifyingDirectCost, calcContingencyReserve, calcClientProposalTotal, roundCents } from "../utils/financials";
 import { clientRecipientEmails } from "../utils/client-emails";
 import { newTrackingId } from "../utils/email-tracking";
@@ -3121,6 +3121,7 @@ export function ProposalDetail() {
                                   fromPicker: true,
                                   name: product.name,
                                   product_name: product.name,
+                                  description: product.description ?? null,
                                   category: product.category?.name ?? pickerCategory,
                                   quantity: 1,
                                   fio_qty: (product.labor_cost ?? 0) > 0 ? 1 : 0,
@@ -3470,7 +3471,7 @@ export function ProposalDetail() {
                   else uncatP.push({ name: item.product_name ?? item.name ?? "Item", total });
                 }
                 const scopeRowsP = [...Object.entries(catMapP).map(([n, t]) => ({ name: n, total: t })), ...uncatP];
-                return buildProposalEmailHtml({
+                return withThinScroll(buildProposalEmailHtml({
                   clientFirstName: (client?.first_name ?? "").trim(),
                   projectName: proposal?.title ?? "",
                   message: emailMessage,
@@ -3484,7 +3485,7 @@ export function ProposalDetail() {
                   pdfAttached: attachProposalPdf,
                   contact: contactFromRep(client?.sales_rep),
                   reviews,
-                });
+                }));
               })()}
               className="w-full h-full border-0"
               title="Email Preview"

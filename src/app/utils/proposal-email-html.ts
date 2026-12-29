@@ -14,6 +14,12 @@ export const FALLBACK_CONTACT = {
 export type ProposalContact = { name: string; title?: string | null; phone?: string | null; email?: string | null };
 export type ProposalReview = { reviewer_name: string; rating?: number | null; review_text: string };
 
+// Preview iframe only (not the sent email): match the CRM's .thin-scroll style inside the iframe.
+export function withThinScroll(html: string): string {
+  const css = `<style>html{scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.18) transparent}::-webkit-scrollbar{width:2px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background-color:rgba(0,0,0,.18);border-radius:2px}::-webkit-scrollbar-thumb:hover{background-color:rgba(0,0,0,.32)}</style>`;
+  return html.replace("</head>", `${css}</head>`);
+}
+
 const esc = (s: unknown) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -158,7 +164,7 @@ ${reviewCards}
 <p style="margin:28px 0 0;font-family:${F};font-size:14px;line-height:22px;color:#c9c8c3;">A Rated and BBB accredited, with 50+ five-star reviews across all major platforms.</p>
 </td></tr>` : ""}
 <tr><td class="px" align="center" bgcolor="#0a0a0a" style="background:#0a0a0a;text-align:center;padding:28px 44px;border-top:1px solid #3a3a37;font-family:${F};font-size:13px;line-height:21px;color:#c9c8c3;">
-<strong style="color:#ffffff;font-weight:600;">Butler &amp; Associates Construction, Inc.</strong><br>6275 University Drive NW, Suite 37-314, Huntsville, AL 35806<br>Office: <a href="tel:+12566174691" style="color:#c9c8c3;">(256) 617-4691</a><br><a href="https://www.butlerconstruction.co" style="color:#c9c8c3;">www.butlerconstruction.co</a>
+<strong style="color:#ffffff;font-weight:600;">Butler &amp; Associates Construction, Inc.</strong><br><a href="https://maps.google.com/?q=6275+University+Drive+NW+Suite+37-314+Huntsville+AL+35806" style="color:#c9c8c3;text-decoration:none;">6275 University Drive NW, Suite 37-314, Huntsville, AL 35806</a><br>Office: <a href="tel:+12566174691" style="color:#c9c8c3;">(256) 617-4691</a><br><a href="https://www.butlerconstruction.co" style="color:#c9c8c3;">www.butlerconstruction.co</a>
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

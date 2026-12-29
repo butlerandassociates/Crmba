@@ -206,7 +206,7 @@ export function PortalProposals({ proposals, token, onActionComplete, autoOpenSi
                 </div>
 
                 {/* Scrollable body — same page as the public proposal link (Jonathan's Dec 30 2026 design) */}
-                <div className="flex-1 overflow-y-auto">
+                <div className="flex-1 overflow-y-auto thin-scroll">
                   {pageData?.id === viewingProposal.id ? (
                     <ProposalPage
                       embedded

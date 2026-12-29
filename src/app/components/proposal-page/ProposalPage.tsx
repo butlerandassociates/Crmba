@@ -24,7 +24,7 @@ const WARRANTY_MATCH: [RegExp, RegExp][] = [
   [/kitchen|fire|countertop|grill/i, /kitchen/i],
   [/turf|artificial|grass/i, /grass/i],
   [/pergola|pavilion/i, /pergola|pavilion/i],
-  [/concrete|paver|wall|drain|edging|border|patio|driveway|walkway|stone|rock/i, /hardscap/i],
+  [/concrete|paver|wall|drain|edging|border|patio|driveway|walkway|stone|rock|step/i, /hardscap/i],
 ];
 
 const CSS = `
@@ -63,7 +63,7 @@ const CSS = `
 .bap .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}.bap .card{background:#1c1c1a;border-radius:16px;padding:28px 30px}.bap .stars{color:var(--gold);letter-spacing:2px;line-height:1.2;margin-bottom:12px}.bap .card b{display:block;font-weight:600;font-size:14px;color:#c9c8c3;margin-top:14px}.bap .rev .n{font-size:14px;color:#c9c8c3;margin-top:28px}
 .bap footer{background:var(--black);color:#c9c8c3;text-align:center;font-size:13px;border-top:1px solid #3a3a37;padding:28px 24px}.bap footer b{color:#fff;font-weight:600}
 .bap .bar{display:none}
-.bap dialog{position:fixed;inset:0;margin:auto;height:fit-content;max-height:calc(100% - 32px);overflow:auto;border:0;border-radius:16px;padding:32px;width:min(460px,calc(100% - 32px));color:var(--body);background:#fff}.bap dialog::backdrop{background:rgba(10,10,10,.6)}.bap dialog h2{margin:0 0 10px}.bap dialog button{margin-top:20px}.bap dialog button.s{margin-top:10px}
+.bap dialog{position:fixed;inset:0;margin:auto;height:fit-content;max-height:calc(100% - 32px);overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.18) transparent;border:0;border-radius:16px;padding:32px;width:min(460px,calc(100% - 32px));color:var(--body);background:#fff}.bap dialog::backdrop{background:rgba(10,10,10,.6)}.bap dialog h2{margin:0 0 10px}.bap dialog button{margin-top:20px}.bap dialog button.s{margin-top:10px}
 .bap label{display:block;font-weight:600;font-size:14px;margin-top:18px;color:var(--ink)}.bap textarea{width:100%;margin-top:6px;padding:12px;font:16px/1.5 Inter,Arial,sans-serif;border:1px solid #bdbcb6;border-radius:4px;min-height:96px;color:var(--ink);background:#fff}
 .bap .err{color:#b42318;font-size:14px;margin-top:12px}
 @media(max-width:900px){
@@ -133,11 +133,14 @@ export function ProposalPage({ data, embedded, status, onAccept, onDecline }: Pr
   const addr = [client.address, client.city, client.state].filter(Boolean).join(", ");
 
   const openSection = useMemo(() => {
-    const cats = groups.map((g) => g.name).join(" ");
+    // Open the warranty group covering the biggest share of the proposal's dollars, not just the first match.
+    let best: { id?: string; amt: number } = { id: undefined, amt: 0 };
     for (const [catRe, secRe] of WARRANTY_MATCH) {
-      if (catRe.test(cats)) { const s = warranty.find((w) => secRe.test(w.title)); if (s) return s.id; }
+      const amt = groups.filter((g) => catRe.test(g.name)).reduce((s, g) => s + g.total, 0);
+      const sec = warranty.find((w) => secRe.test(w.title));
+      if (sec && amt > best.amt) best = { id: sec.id, amt };
     }
-    return warranty[0]?.id;
+    return best.id ?? warranty[0]?.id;
   }, [groups, warranty]);
 
   const run = async (fn: () => Promise<{ ok: boolean; error?: string }>, dlg: HTMLDialogElement | null) => {
