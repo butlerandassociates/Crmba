@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Clock, DollarSign, Pencil, SlidersHorizontal, TrendingUp, Award } from "lucide-react";
+import { ArrowRight, Clock, DollarSign, Pencil, SlidersHorizontal, TrendingUp, Award, PiggyBank } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -162,9 +162,10 @@ type GoalCardProps = {
   goal: number;
   progress: number;
   footer: ReactNode;
+  extra?: ReactNode;
 };
 
-function GoalCard({ title, subtitle, icon, iconTint, barColor, collectedLabel, collected, goal, progress, footer }: GoalCardProps) {
+function GoalCard({ title, subtitle, icon, iconTint, barColor, collectedLabel, collected, goal, progress, footer, extra }: GoalCardProps) {
   return (
     <article className="rounded-lg border bg-muted/20 px-4 pb-3.5 pt-4">
       <div className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-2.5">
@@ -192,6 +193,7 @@ function GoalCard({ title, subtitle, icon, iconTint, barColor, collectedLabel, c
         <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(Math.max(progress, 0), 100)}%`, background: barColor }} />
       </div>
       <p className="mt-2 text-[10px] text-muted-foreground">{footer}</p>
+      {extra && <div className="mt-1 text-[10px] text-muted-foreground">{extra}</div>}
     </article>
   );
 }
@@ -201,8 +203,15 @@ export type GoalTrackersProps = {
   canUseCalculator: boolean;
   onEditGoals: () => void;
   onOpenFullCalculator: () => void;
-  revenue: { collected: number; goal: number; progress: number; remaining: number; subtitle: string };
-  sales: { amount: number; goal: number; progress: number; subtitle: string };
+  revenue: { collected: number; goal: number; progress: number; remaining: number; subtitle: string; share: number | null };
+  sales: { amount: number; goal: number; progress: number; subtitle: string; share: number | null };
+  /** GP on projects completed in the period, against the monthly GP goal x period months and the target GP % */
+  gp: { amount: number; goal: number; progress: number; pct: number; targetPct: number; count: number; subtitle: string; share: number | null };
+  /** Sales rep filter (admins only; empty list hides it). A selected rep is shown against the company goal. */
+  reps: { id: string; name: string }[];
+  repId: string;
+  repName: string;
+  onRepChange: (id: string) => void;
   projectsThisPeriod: number;
   averageContract: number;
   upcomingPayments: number;
@@ -215,14 +224,34 @@ export function GoalTrackers(p: GoalTrackersProps) {
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [lift, setLift] = useState(10);
   const projected = p.averageContract * (1 + lift / 100);
+  const shareLine = (share: number | null) =>
+    share === null ? null : <><strong className="font-semibold text-foreground/70">{p.repName}</strong> contributed <strong className="font-semibold text-foreground/70">{share.toFixed(1)}%</strong> of the company total</>;
+  const gpPctLine = (
+    <>
+      GP <strong className={`font-semibold ${p.gp.targetPct > 0 && p.gp.pct < p.gp.targetPct ? "text-red-600" : "text-foreground/70"}`}>{p.gp.pct.toFixed(1)}%</strong>
+      {p.gp.targetPct > 0 ? <> vs target <strong className="font-semibold text-foreground/70">{p.gp.targetPct.toFixed(1)}%</strong></> : " (no target set)"}
+      {" · "}{p.gp.count} project{p.gp.count === 1 ? "" : "s"}
+    </>
+  );
 
   return (
     <DashPanel
       title="Goal trackers"
-      subtitle="Progress toward your revenue and sales targets"
+      subtitle={p.repName ? `${p.repName} against the company targets` : "Progress toward your revenue, sales and GP targets"}
       right={
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-muted-foreground">{p.periodLabel}</span>
+          {p.reps.length > 0 && (
+            <select
+              value={p.repId}
+              onChange={(e) => p.onRepChange(e.target.value)}
+              aria-label="Filter goals by sales rep"
+              className="h-8 max-w-[160px] truncate rounded-lg border bg-background px-2 text-[11px] text-foreground"
+            >
+              <option value="">All sales reps</option>
+              {p.reps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          )}
           {p.canUseCalculator && (
             <Button variant="outline" size="sm" className="h-8 gap-1.5 text-[11px]" onClick={() => setScenarioOpen((v) => !v)} aria-expanded={scenarioOpen}>
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -254,7 +283,7 @@ export function GoalTrackers(p: GoalTrackersProps) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 px-5 py-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 px-5 py-4 md:grid-cols-2 xl:grid-cols-3">
         <GoalCard
           title="Revenue collected"
           subtitle={p.revenue.subtitle}
@@ -266,6 +295,7 @@ export function GoalTrackers(p: GoalTrackersProps) {
           goal={p.revenue.goal}
           progress={p.revenue.progress}
           footer={p.revenue.remaining > 0 ? <><strong className="font-semibold text-foreground/70">{money(p.revenue.remaining)}</strong> remaining to reach revenue goal</> : "Revenue goal reached"}
+          extra={shareLine(p.revenue.share)}
         />
         <GoalCard
           title="Sales goal"
@@ -278,6 +308,24 @@ export function GoalTrackers(p: GoalTrackersProps) {
           goal={p.sales.goal}
           progress={p.sales.progress}
           footer={p.sales.goal - p.sales.amount > 0 ? <><strong className="font-semibold text-foreground/70">{money(p.sales.goal - p.sales.amount)}</strong> remaining to reach sales goal</> : "Sales goal reached"}
+          extra={shareLine(p.sales.share)}
+        />
+        <GoalCard
+          title="Gross profit"
+          subtitle={p.gp.subtitle}
+          icon={<PiggyBank className="h-4 w-4" />}
+          iconTint="bg-green-50 text-green-600"
+          barColor="#16a34a"
+          collectedLabel="GP earned"
+          collected={p.gp.amount}
+          goal={p.gp.goal}
+          progress={p.gp.progress}
+          footer={p.gp.goal <= 0
+            ? "No GP goal set yet. Use the pencil to add one."
+            : p.gp.goal - p.gp.amount > 0
+              ? <><strong className="font-semibold text-foreground/70">{money(p.gp.goal - p.gp.amount)}</strong> remaining to reach GP goal</>
+              : "GP goal reached"}
+          extra={<>{gpPctLine}{p.gp.share !== null && <div className="mt-1">{shareLine(p.gp.share)}</div>}</>}
         />
       </div>
 

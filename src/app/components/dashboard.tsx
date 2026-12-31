@@ -67,6 +67,14 @@ export function Dashboard() {
   const [editRevGoal, setEditRevGoal] = useState("");
   const [editSalesGoal, setEditSalesGoal] = useState("");
   const [savingGoals, setSavingGoals] = useState(false);
+  // GP goal (Jonathan, Jan 1 2027): monthly GP $ goal + target GP %, tracked on completed projects
+  const [gpGoal, setGpGoal] = useState(0);
+  const [gpTargetPct, setGpTargetPct] = useState(0);
+  const [editGpGoal, setEditGpGoal] = useState("");
+  const [editGpPct, setEditGpPct] = useState("");
+  const [goalError, setGoalError] = useState("");
+  // Goal tracker sales rep filter (admins): "" = whole company
+  const [goalRepId, setGoalRepId] = useState("");
   const [soldTransitions, setSoldTransitions] = useState<{ client_id: string; changed_at: string }[]>([]);
   const [acceptedProposals, setAcceptedProposals] = useState<{ client_id: string; accepted_at: string }[]>([]);
   // proposals that were sent (value + date) -> the "Pipeline value" bars; first appointment per client -> closing cycle
@@ -185,6 +193,12 @@ export function Dashboard() {
       const { data: settings } = await supabase.from("company_settings").select("monthly_revenue_goal, monthly_sales_goal").limit(1).maybeSingle();
       if (settings?.monthly_revenue_goal) setRevenueGoal(Number(settings.monthly_revenue_goal));
       if (settings?.monthly_sales_goal) setSalesGoal(Number(settings.monthly_sales_goal));
+      // Separate query so a missing GP column can never blank the revenue / sales goals above
+      const { data: gpSettings } = await supabase.from("company_settings").select("monthly_gp_goal, gp_target_percent").limit(1).maybeSingle();
+      if (gpSettings) {
+        setGpGoal(Number(gpSettings.monthly_gp_goal) || 0);
+        setGpTargetPct(Number(gpSettings.gp_target_percent) || 0);
+      }
 
       // Fetch sold transitions for Sales Goal tracker — try both 'sold' and 'Sold' casing
       const [{ data: soldLower }, { data: soldTitle }] = await Promise.all([
@@ -621,6 +635,58 @@ export function Dashboard() {
   const salesGoalForPeriod = salesGoal * periodMonths;
   const revenueProgressForPeriod = revenueGoalForPeriod > 0 ? (periodRevenue / revenueGoalForPeriod) * 100 : 0;
   const salesProgressForPeriod = salesGoalForPeriod > 0 ? (periodSalesAmount / salesGoalForPeriod) * 100 : 0;
+
+  // ── Goal tracker: GP goal + sales rep filter (Jonathan, Jan 1 2027) ──
+  // A selected rep is measured against the COMPANY goal, with their share of the company total.
+  const projById: Record<string, any> = {};
+  const projByClient: Record<string, any> = {};
+  for (const p of projects) {
+    projById[p.id] = p;
+    if (p.client_id && !projByClient[p.client_id]) projByClient[p.client_id] = p;
+  }
+  const goalReps = (() => {
+    const seen = new Map<string, string>();
+    for (const p of projects) {
+      if (p.sales_rep_id && !seen.has(p.sales_rep_id)) {
+        seen.set(p.sales_rep_id, (p.salesRepName || "Unnamed rep") + (p.salesRepActive === false ? " (inactive)" : ""));
+      }
+    }
+    return [...seen.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  })();
+  const repFilterOn = role === "admin" && !viewAsRole && !!goalRepId;
+  const selectedRepName = goalReps.find((r) => r.id === goalRepId)?.name ?? "";
+
+  const repRevenue = periodPayments
+    .filter((p: any) => projById[p.project?.id]?.sales_rep_id === goalRepId)
+    .reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+  // Same source as the company Sales number (accepted proposals, else stage-history "sold" moves)
+  const repSales = periodAcceptedSales > 0
+    ? acceptedProposals
+        .filter((p) => {
+          if (!p.accepted_at || projByClient[p.client_id]?.sales_rep_id !== goalRepId) return false;
+          const d = p.accepted_at.includes("T") ? new Date(p.accepted_at) : new Date(p.accepted_at + "T00:00:00");
+          return d >= startDate && d <= endDate;
+        })
+        .reduce((sum: number, p) => sum + parseFloat(projByClient[p.client_id]?.totalValue || projByClient[p.client_id]?.total_value || "0"), 0)
+    : projects
+        .filter((p: any) => p.client_id && periodSoldIds.has(p.client_id) && p.sales_rep_id === goalRepId)
+        .reduce((sum: number, p: any) => sum + (parseFloat(p.totalValue || p.total_value || 0)), 0);
+
+  // GP on projects COMPLETED in the period (each job's live GP; GP % = total GP / total contract value)
+  const completedInPeriod = jobRows.filter(
+    (r) => r.status === "completed" && r.completedAt !== null && r.completedAt >= startDate.getTime() && r.completedAt <= endDate.getTime(),
+  );
+  const gpOf = (rows: JobRow[]) => {
+    const gp = rows.reduce((s, r) => s + r.gp, 0);
+    const value = rows.reduce((s, r) => s + r.value, 0);
+    return { gp, pct: value > 0 ? (gp / value) * 100 : 0, count: rows.length };
+  };
+  const companyGp = gpOf(completedInPeriod);
+  const repGp = gpOf(completedInPeriod.filter((r) => projByClient[r.id]?.sales_rep_id === goalRepId));
+  const gpGoalForPeriod = gpGoal * periodMonths;
+  const shownGp = repFilterOn ? repGp : companyGp;
+  const shareOf = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
+
   const todayStr = new Date().toISOString().split("T")[0];
   const overduePayments = visibleCollections.filter((p: any) => p.due_date < todayStr).length;
   const upcomingPayments = visibleCollections.length - overduePayments;
@@ -842,10 +908,44 @@ export function Dashboard() {
           <GoalTrackers
             periodLabel={period.detail}
             canUseCalculator={role === "admin"}
-            onEditGoals={() => { setEditRevGoal(MONTHLY_REVENUE_GOAL.toString()); setEditSalesGoal(salesGoal.toString()); setGoalEditOpen(true); }}
+            onEditGoals={() => {
+              setEditRevGoal(MONTHLY_REVENUE_GOAL.toString());
+              setEditSalesGoal(salesGoal.toString());
+              setEditGpGoal(gpGoal ? gpGoal.toString() : "");
+              setEditGpPct(gpTargetPct ? gpTargetPct.toString() : "");
+              setGoalError("");
+              setGoalEditOpen(true);
+            }}
             onOpenFullCalculator={() => setScenarioOpen(true)}
-            revenue={{ collected: periodRevenue, goal: revenueGoalForPeriod, progress: revenueProgressForPeriod, remaining: revenueGoalForPeriod - periodRevenue, subtitle: periodMonths > 1 ? `Collection goal for ${periodMonths} months` : "Monthly collection goal" }}
-            sales={{ amount: periodSalesAmount, goal: salesGoalForPeriod, progress: salesProgressForPeriod, subtitle: periodMonths > 1 ? `New contracts signed · ${periodMonths} months` : "New contracts signed" }}
+            revenue={{
+              collected: repFilterOn ? repRevenue : periodRevenue,
+              goal: revenueGoalForPeriod,
+              progress: revenueGoalForPeriod > 0 ? ((repFilterOn ? repRevenue : periodRevenue) / revenueGoalForPeriod) * 100 : 0,
+              remaining: revenueGoalForPeriod - (repFilterOn ? repRevenue : periodRevenue),
+              subtitle: periodMonths > 1 ? `Collection goal for ${periodMonths} months` : "Monthly collection goal",
+              share: repFilterOn ? shareOf(repRevenue, periodRevenue) : null,
+            }}
+            sales={{
+              amount: repFilterOn ? repSales : periodSalesAmount,
+              goal: salesGoalForPeriod,
+              progress: salesGoalForPeriod > 0 ? ((repFilterOn ? repSales : periodSalesAmount) / salesGoalForPeriod) * 100 : 0,
+              subtitle: periodMonths > 1 ? `New contracts signed · ${periodMonths} months` : "New contracts signed",
+              share: repFilterOn ? shareOf(repSales, periodSalesAmount) : null,
+            }}
+            gp={{
+              amount: shownGp.gp,
+              goal: gpGoalForPeriod,
+              progress: gpGoalForPeriod > 0 ? (shownGp.gp / gpGoalForPeriod) * 100 : 0,
+              pct: shownGp.pct,
+              targetPct: gpTargetPct,
+              count: shownGp.count,
+              subtitle: periodMonths > 1 ? `Projects completed · ${periodMonths} months` : "Projects completed",
+              share: repFilterOn ? shareOf(repGp.gp, companyGp.gp) : null,
+            }}
+            reps={role === "admin" && !viewAsRole ? goalReps : []}
+            repId={goalRepId}
+            repName={repFilterOn ? selectedRepName : ""}
+            onRepChange={setGoalRepId}
             projectsThisPeriod={periodProjects.length}
             averageContract={periodProjects.length > 0 ? periodRevenue / periodProjects.length : 0}
             upcomingPayments={upcomingPayments}
@@ -954,26 +1054,60 @@ export function Dashboard() {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-[1fr_96px] gap-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">GP Goal (completed)</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                    <Input
+                      value={editGpGoal}
+                      onChange={(e) => setEditGpGoal(e.target.value.replace(/[^0-9.]/g, ""))}
+                      className="pl-7"
+                      placeholder="100000"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Target GP</label>
+                  <div className="relative">
+                    <Input
+                      value={editGpPct}
+                      onChange={(e) => setEditGpPct(e.target.value.replace(/[^0-9.]/g, ""))}
+                      className="pr-7"
+                      placeholder="33"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">%</span>
+                  </div>
+                </div>
+              </div>
+              <p className="-mt-2 text-[11px] text-muted-foreground">Monthly goals. They scale with the selected period.</p>
+              {goalError && <p className="text-xs text-red-600">{goalError}</p>}
               <div className="flex gap-2 pt-1">
                 <Button variant="outline" size="sm" className="flex-1" onClick={() => setGoalEditOpen(false)}>Cancel</Button>
                 <Button
                   size="sm"
-                  className="flex-1"
+                  className="flex-1 min-w-[80px]"
                   disabled={savingGoals}
                   onClick={async () => {
                     const rv = parseFloat(editRevGoal);
                     const sv = parseFloat(editSalesGoal);
-                    if (isNaN(rv) || isNaN(sv)) return;
+                    const gv = editGpGoal.trim() ? parseFloat(editGpGoal) : 0;
+                    const gpct = editGpPct.trim() ? parseFloat(editGpPct) : 0;
+                    if (isNaN(rv) || isNaN(sv) || isNaN(gv) || isNaN(gpct)) { setGoalError("Please enter valid numbers."); return; }
+                    if (gpct > 100) { setGoalError("Target GP must be between 0 and 100%."); return; }
+                    setGoalError("");
                     setSavingGoals(true);
+                    const values = { monthly_revenue_goal: rv, monthly_sales_goal: sv, monthly_gp_goal: gv, gp_target_percent: gpct };
                     const { data: existing } = await supabase.from("company_settings").select("id").limit(1).maybeSingle();
-                    if (existing?.id) {
-                      await supabase.from("company_settings").update({ monthly_revenue_goal: rv, monthly_sales_goal: sv }).eq("id", existing.id);
-                    } else {
-                      await supabase.from("company_settings").insert({ monthly_revenue_goal: rv, monthly_sales_goal: sv });
-                    }
+                    const { error } = existing?.id
+                      ? await supabase.from("company_settings").update(values).eq("id", existing.id)
+                      : await supabase.from("company_settings").insert(values);
+                    setSavingGoals(false);
+                    if (error) { setGoalError("Could not save goals. Please try again."); return; }
                     setRevenueGoal(rv);
                     setSalesGoal(sv);
-                    setSavingGoals(false);
+                    setGpGoal(gv);
+                    setGpTargetPct(gpct);
                     setGoalEditOpen(false);
                   }}
                 >
